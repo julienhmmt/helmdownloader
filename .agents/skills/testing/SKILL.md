@@ -20,7 +20,8 @@ triggers:
 ## Commands
 
 ```bash
-make test              # go test ./... -count=1
+make test              # go test ./... -short -count=1
+make smoke             # go test -run Smoke ./pkg/pipeline/ (network/helm)
 make test-race         # with -race — required before done
 go test ./pkg/images/ -run TestExtract -v
 go test ./... -short   # skip smoke / network
