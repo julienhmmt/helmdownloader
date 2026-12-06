@@ -155,12 +155,12 @@ func TestRetag(t *testing.T) {
 			want:   "rgy01.domain.local/docker.io/mattermost/mattermost-team-edition:10.9.1",
 		},
 		{
-			// A digest cannot be a tarball tag, so digest-only refs fall back
-			// to "latest" on the destination.
-			name:   "digest reference falls back to latest",
+			// A digest cannot be a tarball tag, so digest-only refs derive a
+			// tag from the digest (never "latest", which collides).
+			name:   "digest reference derives tag from digest",
 			ref:    "ghcr.io/dexidp/dex@sha256:abcdef",
 			prefix: "rgy01.domain.local",
-			want:   "rgy01.domain.local/ghcr.io/dexidp/dex:latest",
+			want:   "rgy01.domain.local/ghcr.io/dexidp/dex:sha256-abcdef",
 		},
 		{
 			// "repo:tag@digest" mirrors to the tag; the digest is dropped.
@@ -187,6 +187,12 @@ func TestRetag(t *testing.T) {
 			assert.Equal(t, tt.want, images.Retag(tt.ref, tt.prefix))
 		})
 	}
+}
+
+func TestRetag_DigestOnlyRefsDoNotCollide(t *testing.T) {
+	first := images.Retag("ghcr.io/dexidp/dex@sha256:"+strings.Repeat("a", 64), "rgy")
+	second := images.Retag("ghcr.io/dexidp/dex@sha256:"+strings.Repeat("b", 64), "rgy")
+	assert.NotEqual(t, first, second)
 }
 
 func TestPullRef(t *testing.T) {
@@ -317,4 +323,41 @@ use:
 func TestExtract_SyntaxErrorStopsOnlyThatSource(t *testing.T) {
 	got := images.Extract("a: [unclosed", "spec:\n  image: five:5\n")
 	assert.Equal(t, []string{"five:5"}, refsOf(got))
+}
+
+func TestExtract_NonStringMapKeysStillMatchImage(t *testing.T) {
+	// yaml.v3 decodes a map with a non-string key as map[any]any.
+	source := "ports:\n  80: http\nimage: nginx:1.27\n"
+	assert.Equal(t, []string{"nginx:1.27"}, refsOf(images.Extract(source)))
+}
+
+func TestExtractChecked_CountsSkippedDocs(t *testing.T) {
+	tests := []struct {
+		name        string
+		source      string
+		wantRefs    []string
+		wantSkipped int
+	}{
+		{
+			name:        "clean stream skips nothing",
+			source:      "spec:\n  image: one:1\n---\nspec:\n  image: two:2\n",
+			wantRefs:    []string{"one:1", "two:2"},
+			wantSkipped: 0,
+		},
+		{
+			// yaml.v3 cannot resume after a syntax error, so doc 3 is lost
+			// and counted as skipped together with the broken doc 2.
+			name:        "syntax error in doc 2 keeps doc 1 and reports the skip",
+			source:      "spec:\n  image: one:1\n---\nspec: [\n---\nspec:\n  image: three:3\n",
+			wantRefs:    []string{"one:1"},
+			wantSkipped: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, skipped := images.ExtractChecked(tt.source)
+			assert.Equal(t, tt.wantRefs, refsOf(got))
+			assert.Equal(t, tt.wantSkipped, skipped)
+		})
+	}
 }

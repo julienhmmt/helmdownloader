@@ -58,7 +58,7 @@ func (f *fakeHelm) Pull(_ context.Context, name, repoURL, version, destDir strin
 	if err := os.WriteFile(chartPath, []byte("fake-chart"), 0o644); err != nil {
 		return helm.PullResult{}, err
 	}
-	return helm.PullResult{ChartPath: chartPath, Dir: destDir}, nil
+	return helm.PullResult{ChartPath: chartPath}, nil
 }
 
 func (f *fakeHelm) ShowValues(_ context.Context, chartPath string) (string, error) {

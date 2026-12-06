@@ -34,8 +34,9 @@ Module: `github.com/julienhmmt/helmdownloader` · Go **1.27+** · License **AGPL
 | ------ | ------- | ----- |
 | Build | `make build` | `go build -o helmdownloader .` |
 | Release build | `make build-release` | stripped + trimpath |
-| Test | `make test` | `go test ./... -count=1` |
+| Test | `make test` | `go test ./... -short -count=1` |
 | Test + race | `make test-race` | **required** before done (pipeline is concurrent) |
+| Smoke | `make smoke` | pipeline smoke tests (network/helm); not run by `make test` |
 | Lint | `make go-lint` | golangci-lint v2 |
 | Vet | `make go-vet` | |
 | Vulns | `make govulncheck` | |

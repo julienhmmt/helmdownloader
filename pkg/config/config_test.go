@@ -61,7 +61,7 @@ func TestLoad_InvalidYAMLReturnsError(t *testing.T) {
 func TestDefaultPath_EndsWithConventionalLocation(t *testing.T) {
 	p := config.DefaultPath()
 	if p == "" {
-		t.Skip("user config dir unavailable")
+		skipOrFailUnlessCI(t, "user config dir unavailable")
 	}
 	assert.Equal(t, filepath.Join("helmdownloader", "config.yaml"), filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)))
 }
@@ -212,7 +212,7 @@ func TestFindWritableTempDir_FallsBackWhenPreferredNotWritable(t *testing.T) {
 func TestFindWritableTempDir_EmptyPreferredUsesSystemTemp(t *testing.T) {
 	sysTemp := filepath.Clean(os.TempDir())
 	if err := config.EnsureWritableDir(sysTemp); err != nil {
-		t.Skipf("system temp dir not usable: %v", err)
+		skipOrFailUnlessCI(t, "system temp dir not usable: %v", err)
 	}
 	dir, warn, err := config.FindWritableTempDir("")
 	require.NoError(t, err)
@@ -228,4 +228,54 @@ func TestEnsureWritableDir_FileIsRejected(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "not-a-dir")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
 	assert.Error(t, config.EnsureWritableDir(file))
+}
+
+func TestLoad_ExpandsLeadingTildeInPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+output_dir: ~/out
+work_dir: ~/work
+temp_dir: "~"
+log_file: ~/logs/run.log
+export_images: ~/review/images.json
+import_images: ~/review/approved.json
+`), 0o644))
+
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "out"), cfg.OutputDir)
+	assert.Equal(t, filepath.Join(home, "work"), cfg.WorkDir)
+	assert.Equal(t, home, cfg.TempDir)
+	assert.Equal(t, filepath.Join(home, "logs", "run.log"), cfg.LogFile)
+	assert.Equal(t, filepath.Join(home, "review", "images.json"), cfg.ExportImages)
+	assert.Equal(t, filepath.Join(home, "review", "approved.json"), cfg.ImportImages)
+}
+
+func TestLoad_LeavesNonHomePathsUnchanged(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+output_dir: /abs/out
+work_dir: relative/work
+log_file: "~otheruser/run.log"
+`), 0o644))
+
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, "/abs/out", cfg.OutputDir)
+	assert.Equal(t, "relative/work", cfg.WorkDir)
+	assert.Equal(t, "~otheruser/run.log", cfg.LogFile)
+	assert.Empty(t, cfg.ExportImages)
+}
+
+// skipOrFailUnlessCI skips a test whose precondition is missing locally, but
+// fails under CI so the missing precondition cannot pass silently there.
+func skipOrFailUnlessCI(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("CI") != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
 }

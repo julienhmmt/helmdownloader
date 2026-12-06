@@ -51,8 +51,6 @@ func (c *Client) Check(ctx context.Context) error {
 type PullResult struct {
 	// ChartPath is the path to the downloaded .tgz archive.
 	ChartPath string
-	// Dir is the directory the chart was pulled into.
-	Dir string
 }
 
 // chartPullDir is the subdirectory of the work dir that receives pulled chart
@@ -87,17 +85,11 @@ func (c *Client) Pull(ctx context.Context, name, repoURL, version, destDir strin
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return PullResult{}, err
 	}
-	args := []string{"pull"}
-	if oci {
-		args = append(args, strings.TrimRight(repoURL, "/"))
-	} else {
-		args = append(args, name, "--repo", repoURL)
-	}
 	chartDir := filepath.Join(destDir, chartPullDir)
 	if err := resetChartPullDir(chartDir); err != nil {
 		return PullResult{}, err
 	}
-	args = append(args, "--version", version, "--destination", chartDir)
+	args := buildPullArgs(name, repoURL, version, chartDir, oci)
 	// Isolate helm's repository config and cache inside destDir so the pull never
 	// loads the user's global repositories.yaml. A stale or unreachable entry
 	// there — e.g. a repo removed without its cached index — otherwise breaks an
@@ -116,7 +108,22 @@ func (c *Client) Pull(ctx context.Context, name, repoURL, version, destDir strin
 	if err != nil {
 		return PullResult{}, err
 	}
-	return PullResult{ChartPath: chartPath, Dir: destDir}, nil
+	return PullResult{ChartPath: chartPath}, nil
+}
+
+// buildPullArgs returns the helm pull arguments. Flags come first and "--" ends
+// flag parsing, so the positional chart reference (name, or the OCI URL) is
+// never read as a flag even when it starts with "-".
+func buildPullArgs(name, repoURL, version, chartDir string, oci bool) []string {
+	args := []string{"pull"}
+	ref := name
+	if oci {
+		ref = strings.TrimRight(repoURL, "/")
+	} else {
+		args = append(args, "--repo", repoURL)
+	}
+	args = append(args, "--version", version, "--destination", chartDir)
+	return append(args, "--", ref)
 }
 
 // TemplateOption customises a helm template invocation, e.g. to supply extra
@@ -204,9 +211,15 @@ func (c *Client) SubchartValues(chartPath string) ([]string, error) {
 		if !strings.Contains(hdr.Name, "/charts/") {
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxValuesFileSize))
+		// Read one byte past the cap: a file that fills it exactly is still
+		// valid, but anything longer would be silently truncated otherwise.
+		data, err := io.ReadAll(io.LimitReader(tr, maxValuesFileSize+1))
 		if err != nil {
 			c.logger.Debugf("skipping unreadable %s: %v", hdr.Name, err)
+			continue
+		}
+		if int64(len(data)) > maxValuesFileSize {
+			c.logger.Infof("warning: skipping %s: larger than %d bytes", hdr.Name, maxValuesFileSize)
 			continue
 		}
 		c.logger.Debugf("scanning subchart values: %s (%d bytes)", hdr.Name, len(data))

@@ -66,7 +66,7 @@ func main() {
 	proxy := flag.String("proxy", "", "override proxy URL (e.g. http://proxy.domain.local:3128)")
 	verbose := flag.Bool("v", false, "enable verbose logging (shortcut for --log-level=debug)")
 	logLevel := flag.String("log-level", "", "set log level: silent, info, or debug (default: info)")
-	logFile := flag.String("log-file", "helmdownloader.log", "path for log output")
+	logFile := flag.String("log-file", "", "path for log output (default: config log_file, else helmdownloader.log)")
 	exportImages := flag.String("export-images", "", "write the discovered image list (JSON) to this path after rendering, for security review")
 	importImages := flag.String("import-images", "", "read an approved image list (JSON) from this path when entering Review, overriding the discovered set")
 	theme := flag.String("theme", "", "TUI theme: auto (default, follow terminal), light, dark, high-contrast, ocean, or matrix")
@@ -132,9 +132,7 @@ func main() {
 		cfg.LogLevel = *logLevel
 		cfg.Verbose = true
 	}
-	if cfg.LogFile == "" {
-		cfg.LogFile = *logFile
-	}
+	cfg.LogFile = resolveLogFile(cfg.LogFile, *logFile)
 	if *exportImages != "" {
 		cfg.ExportImages = *exportImages
 	}
@@ -260,10 +258,6 @@ func runBatch(args []string) {
 	// is removed; a second signal kills the process the default way.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
 	if err := helm.New(cfg.HelmBin, cfg.HTTPSProxy, logger).Check(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -271,6 +265,22 @@ func runBatch(args []string) {
 	if err := batch.Run(ctx, cfg, logger, refs, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "batch: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+// defaultLogFile is used when neither the -log-file flag nor log_file is set.
+const defaultLogFile = "helmdownloader.log"
+
+// resolveLogFile picks the log path: the -log-file flag wins over the config's
+// log_file, which wins over the built-in default.
+func resolveLogFile(cfgValue, flagValue string) string {
+	switch {
+	case flagValue != "":
+		return flagValue
+	case cfgValue != "":
+		return cfgValue
+	default:
+		return defaultLogFile
 	}
 }
 

@@ -38,7 +38,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(typed)
 	case searchResultMsg:
 		// Stale if the user cancelled search and already moved on.
-		if m.state != stateSearching {
+		if m.isStale(typed.seq) || m.state != stateSearching {
 			return m, nil
 		}
 		m.state = stateResults
@@ -54,7 +54,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case versionsMsg:
-		if m.state != stateSearching {
+		if m.isStale(typed.seq) || m.state != stateSearching {
 			return m, nil
 		}
 		m.state = stateVersions
@@ -67,8 +67,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case preparedMsg:
-		if m.state != statePreparing {
-			return m, nil
+		if m.isStale(typed.seq) || m.state != statePreparing {
+			// The pull already wrote a temp work dir; remove it since nothing will use it.
+			return m, cleanupCmd(typed.prepared.WorkDir, typed.prepared.TempWorkDir)
 		}
 		m.prepared = typed.prepared
 		m.reviewImages = typed.prepared.Images
@@ -160,6 +161,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case errMsg:
 		// Drop errors that arrive after cancel already left the busy state that
 		// produced them (e.g. context.Canceled from a cancelled search/download).
+		if m.isStale(typed.seq) {
+			return m, nil
+		}
 		switch m.state {
 		case stateSearching, statePreparing, stateDownloading, stateBundling:
 			// Accept — still on the busy screen that issued the work.
@@ -171,6 +175,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m.updateComponents(msg)
+}
+
+// isStale reports whether an async result belongs to a superseded request.
+// seq 0 means the message is not tied to a request (download/bundle) and is
+// never stale.
+func (m model) isStale(seq uint64) bool {
+	return seq != 0 && seq != m.reqSeq
 }
 
 // updateComponents forwards a message to the focused sub-component and keeps
@@ -293,6 +304,7 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case stateSearching:
 		m.cancel()
 		m.ctx, m.cancel = context.WithCancel(context.Background())
+		m.reqSeq++
 		// Prefer results if packages are already loaded (versions fetch also uses
 		// stateSearching); otherwise return to the search prompt.
 		if len(m.allPackages) > 0 {
@@ -305,6 +317,7 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case statePreparing:
 		m.cancel()
 		m.ctx, m.cancel = context.WithCancel(context.Background())
+		m.reqSeq++
 		cleanup := cleanupCmd(m.prepared.WorkDir, m.prepared.TempWorkDir)
 		if m.selectedPkg.Name != "" {
 			m.state = stateVersions
@@ -348,7 +361,8 @@ func (m model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.clearStatus()
 		m.state = stateSearching
 		m.errStep = "search"
-		return m, tea.Batch(m.spinner.Tick, searchCmd(m.ctx, m.client, query, m.cfg.SearchLimit))
+		m.reqSeq++
+		return m, tea.Batch(m.spinner.Tick, searchCmd(m.ctx, m.client, query, m.cfg.SearchLimit, m.reqSeq))
 	case "esc":
 		m.cancel()
 		return m, tea.Batch(cleanupCmd(m.prepared.WorkDir, m.prepared.TempWorkDir), tea.Quit)
@@ -373,7 +387,8 @@ func (m model) handleResultsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.selectedPkg = item.pkg
 		m.state = stateSearching
 		m.errStep = "search"
-		return m, tea.Batch(m.spinner.Tick, versionsCmd(m.ctx, m.client, item.pkg))
+		m.reqSeq++
+		return m, tea.Batch(m.spinner.Tick, versionsCmd(m.ctx, m.client, item.pkg, m.reqSeq))
 	case "s": // cycle sort field: stars → name → updated → stars
 		m.sortField = cycleSortField(m.sortField)
 		m.refreshResults()
@@ -484,7 +499,8 @@ func (m model) handleVersionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// cancelled.
 		m.cancel()
 		m.ctx, m.cancel = context.WithCancel(context.Background())
-		return m, tea.Batch(m.spinner.Tick, cleanup, prepareCmd(m.ctx, m.pipeline, m.selectedPkg, m.selectedVersion))
+		m.reqSeq++
+		return m, tea.Batch(m.spinner.Tick, cleanup, prepareCmd(m.ctx, m.pipeline, m.selectedPkg, m.selectedVersion, m.reqSeq))
 	}
 	return m.updateComponents(msg)
 }
@@ -761,6 +777,9 @@ func (m model) handleEndKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m model) resetSession(keepSession bool) (model, tea.Cmd) {
 	m.cancel()
 	fresh := newModel(m.cfg, m.logger)
+	// Keep the counter monotonic so a request from before the reset cannot
+	// reuse a seq the fresh model will hand out.
+	fresh.reqSeq = m.reqSeq + 1
 	fresh.width, fresh.height = m.width, m.height
 	fresh.results.SetSize(m.width-2, m.height-6)
 	fresh.versions.SetSize(m.width-2, m.height-6)

@@ -8,16 +8,19 @@ import (
 
 // searchResultMsg carries the packages returned by an ArtifactHub search.
 type searchResultMsg struct {
+	seq      uint64
 	packages []artifacthub.Package
 }
 
 // versionsMsg carries the versions available for the selected package.
 type versionsMsg struct {
+	seq      uint64
 	versions []artifacthub.Version
 }
 
 // preparedMsg carries the result of pulling and rendering a chart.
 type preparedMsg struct {
+	seq      uint64
 	prepared pipeline.Prepared
 }
 
@@ -50,6 +53,7 @@ type doneMsg struct {
 
 // errMsg carries a failure from any asynchronous step.
 type errMsg struct {
+	seq uint64
 	err error
 }
 

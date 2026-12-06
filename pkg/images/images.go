@@ -3,7 +3,9 @@
 package images
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -24,7 +26,17 @@ type Image struct {
 // values.yaml) and returns the unique, sorted set of image references found
 // under any "image" key. Each source may contain multiple YAML documents.
 func Extract(sources ...string) []Image {
+	found, _ := ExtractChecked(sources...)
+	return found
+}
+
+// ExtractChecked is Extract that also returns how many YAML documents could not
+// be decoded and were skipped, so callers can surface possible image loss.
+// shortcut: a syntax error ends the rest of its source (yaml.v3 cannot resync),
+// so later documents in that source are not recovered; upgrade if that changes.
+func ExtractChecked(sources ...string) ([]Image, int) {
 	seen := map[string]struct{}{}
+	skipped := 0
 	for _, source := range sources {
 		decoder := yaml.NewDecoder(strings.NewReader(source))
 		for {
@@ -32,12 +44,18 @@ func Extract(sources ...string) []Image {
 			// check, which would otherwise abort the stream and silently drop
 			// every later document's images.
 			var node yaml.Node
-			if err := decoder.Decode(&node); err != nil {
-				break // EOF, or a syntax error the parser cannot resync from
+			err := decoder.Decode(&node)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				skipped++
+				break // syntax error: the parser cannot resync
 			}
 			dropDuplicateKeys(&node)
 			var doc any
 			if err := node.Decode(&doc); err != nil {
+				skipped++
 				continue // skip only this document
 			}
 			collectImages(doc, seen)
@@ -52,7 +70,7 @@ func Extract(sources ...string) []Image {
 	for _, ref := range refs {
 		result = append(result, Image{Ref: ref, Selected: true})
 	}
-	return result
+	return result, skipped
 }
 
 // dropDuplicateKeys removes earlier occurrences of a repeated mapping key so
@@ -94,25 +112,35 @@ func collectImages(node any, seen map[string]struct{}) {
 	switch typed := node.(type) {
 	case map[string]any:
 		for key, value := range typed {
-			if strings.EqualFold(key, "image") {
-				switch v := value.(type) {
-				case string:
-					if isImageRef(v) {
-						seen[v] = struct{}{}
-					}
-				case map[string]any:
-					if ref, ok := assembleImageRef(v); ok {
-						seen[ref] = struct{}{}
-					}
-				}
-			}
-			collectImages(value, seen)
+			collectMapEntry(key, value, seen)
+		}
+	case map[any]any:
+		// yaml.v3 yields this form when a key is not a string (e.g. "80: http").
+		for key, value := range typed {
+			collectMapEntry(fmt.Sprint(key), value, seen)
 		}
 	case []any:
 		for _, item := range typed {
 			collectImages(item, seen)
 		}
 	}
+}
+
+// collectMapEntry records value when key is "image", then recurses into value.
+func collectMapEntry(key string, value any, seen map[string]struct{}) {
+	if strings.EqualFold(key, "image") {
+		switch v := value.(type) {
+		case string:
+			if isImageRef(v) {
+				seen[v] = struct{}{}
+			}
+		case map[string]any:
+			if ref, ok := assembleImageRef(v); ok {
+				seen[ref] = struct{}{}
+			}
+		}
+	}
+	collectImages(value, seen)
 }
 
 // assembleImageRef builds a reference from the split-field form of an image
@@ -259,13 +287,18 @@ func PullRef(ref string) string {
 // => "rgy01.domain.local/quay.io/argoproj/argocd:v3.2.6".
 // Docker Hub shorthand like "redis:8" is normalized to "docker.io/library/...".
 //
-// The destination is always a tag reference: any digest is dropped (a tarball
-// cannot be tagged by digest) and references without a tag fall back to
-// "latest". A "repo:tag@digest" source therefore mirrors to "prefix/repo:tag".
+// The destination is always a tag reference: a tarball cannot be tagged by
+// digest, so a digest-only ref derives its tag from the digest (sha256-<hex>),
+// which keeps distinct digests distinct. A ref with neither falls back to
+// "latest". A "repo:tag@digest" source mirrors to "prefix/repo:tag".
 func Retag(ref, prefix string) string {
-	repo, tag, _ := splitRef(ref)
+	repo, tag, digest := splitRef(ref)
 	repo = normalizeName(repo)
-	if tag == "" {
+	switch {
+	case tag != "":
+	case digest != "":
+		tag = strings.ReplaceAll(digest, ":", "-")
+	default:
 		tag = defaultTag
 	}
 	dest := repo + ":" + tag

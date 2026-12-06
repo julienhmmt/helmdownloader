@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -190,4 +191,49 @@ func TestPull_ClearsPreviousPullArchives(t *testing.T) {
 	assert.Equal(t, "renamed-1.0.0.tgz", filepath.Base(second.ChartPath))
 	_, err = os.Stat(old)
 	assert.True(t, os.IsNotExist(err), "previous pull archive must be removed")
+}
+
+func TestSubchartValues_SkipsOversizedFile(t *testing.T) {
+	huge := strings.Repeat("a", maxValuesFileSize+1)
+	path := writeChartArchive(t, map[string]string{
+		"mychart/charts/big/values.yaml":   huge,
+		"mychart/charts/small/values.yaml": "smallImage: busybox\n",
+	})
+	got, err := New("helm", "", log.Discard()).SubchartValues(path)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "oversized subchart values must be skipped, not truncated")
+	assert.Equal(t, "smallImage: busybox\n", got[0])
+}
+
+func TestBuildPullArgs_DoubleDashPrecedesPositional(t *testing.T) {
+	const chartDir = "/work/chart-pull"
+	tests := []struct {
+		name  string
+		chart string
+		repo  string
+		oci   bool
+		want  []string
+	}{
+		{
+			name: "helm repo chart", chart: "app", repo: "https://charts.example.com", oci: false,
+			want: []string{"pull", "--repo", "https://charts.example.com",
+				"--version", "1.2.3", "--destination", chartDir, "--", "app"},
+		},
+		{
+			name: "oci chart", chart: "oci://registry.example.com/charts", repo: "oci://registry.example.com/charts/", oci: true,
+			want: []string{"pull", "--version", "1.2.3", "--destination", chartDir,
+				"--", "oci://registry.example.com/charts"},
+		},
+		{
+			name: "chart name that looks like a flag", chart: "--set", repo: "https://charts.example.com", oci: false,
+			want: []string{"pull", "--repo", "https://charts.example.com",
+				"--version", "1.2.3", "--destination", chartDir, "--", "--set"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildPullArgs(tt.chart, tt.repo, "1.2.3", chartDir, tt.oci)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

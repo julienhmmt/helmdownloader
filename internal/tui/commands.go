@@ -13,36 +13,47 @@ import (
 	"github.com/julienhmmt/helmdownloader/pkg/pipeline"
 )
 
-// searchCmd queries ArtifactHub for charts matching query.
-func searchCmd(ctx context.Context, client *artifacthub.Client, query string, limit int) tea.Cmd {
+// searchCmd queries ArtifactHub for charts matching query. seq tags the
+// result so the update loop can drop it if the request was superseded.
+func searchCmd(ctx context.Context, client *artifacthub.Client, query string, limit int, seq uint64) tea.Cmd {
 	return func() tea.Msg {
 		packages, err := client.Search(ctx, query, limit)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{seq: seq, err: err}
 		}
-		return searchResultMsg{packages}
+		return searchResultMsg{seq: seq, packages: packages}
 	}
 }
 
 // versionsCmd fetches the available versions of the selected package.
-func versionsCmd(ctx context.Context, client *artifacthub.Client, pkg artifacthub.Package) tea.Cmd {
+func versionsCmd(ctx context.Context, client *artifacthub.Client, pkg artifacthub.Package, seq uint64) tea.Cmd {
 	return func() tea.Msg {
 		versions, err := client.Versions(ctx, pkg.RepoName, pkg.Name)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{seq: seq, err: err}
 		}
-		return versionsMsg{versions}
+		return versionsMsg{seq: seq, versions: versions}
 	}
 }
 
 // prepareCmd pulls and renders the chart, returning its discovered images.
-func prepareCmd(ctx context.Context, pl *pipeline.Pipeline, pkg artifacthub.Package, version string) tea.Cmd {
+func prepareCmd(ctx context.Context, pl *pipeline.Pipeline, pkg artifacthub.Package, version string, seq uint64) tea.Cmd {
 	return func() tea.Msg {
 		prepared, err := pl.Prepare(ctx, pkg, version)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{seq: seq, err: err}
 		}
-		return preparedMsg{prepared}
+		return preparedMsg{seq: seq, prepared: prepared}
+	}
+}
+
+// sendProgress delivers a progress message, blocking until the UI takes it or
+// the run is cancelled. Blocking keeps progress lossless; ctx keeps a cancelled
+// worker from waiting forever on a UI that has stopped draining the channel.
+func sendProgress(ctx context.Context, activity chan<- tea.Msg, msg tea.Msg) {
+	select {
+	case activity <- msg:
+	case <-ctx.Done():
 	}
 }
 
@@ -54,12 +65,7 @@ func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, prepared pipeline.P
 		go func() {
 			entries, failures, err := pl.Download(ctx, prepared, refs,
 				func(current, total int, ref string, perr error) {
-					// Non-blocking: per-image progress is advisory. A slow terminal
-					// could otherwise stall worker goroutines holding concurrency slots.
-					select {
-					case activity <- progressMsg{current: current, total: total, ref: ref, err: perr}:
-					default:
-					}
+					sendProgress(ctx, activity, progressMsg{current: current, total: total, ref: ref, err: perr})
 				},
 				func(ref string, written, total int64) {
 					// Non-blocking: byte updates are advisory, so drop them rather
@@ -73,7 +79,7 @@ func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, prepared pipeline.P
 			// for it. If the program is quitting nobody receives, and this
 			// goroutine ends with the process.
 			if err != nil {
-				activity <- errMsg{err}
+				activity <- errMsg{err: err}
 				return
 			}
 			activity <- downloadDoneMsg{entries: entries, failures: failures}
@@ -87,7 +93,7 @@ func bundleCmd(pl *pipeline.Pipeline, prepared pipeline.Prepared, pkg artifacthu
 	return func() tea.Msg {
 		path, err := pl.Bundle(prepared, pkg, version, entries)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{err: err}
 		}
 		return doneMsg{bundlePath: path}
 	}

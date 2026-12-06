@@ -151,7 +151,7 @@ The status line reports the active `sort:`, `filter:`, and the count of charts s
 | `-proxy` | (from config) | Proxy URL for ArtifactHub search, helm chart pulls, and registry image pulls (e.g. `http://proxy.domain.local:3128`). When unset, the standard `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` environment variables apply. |
 | `-v` | `false` | Enable verbose logging (shortcut for `--log-level=debug`) |
 | `-log-level` | `info` | Set log level: `silent`, `info`, or `debug` |
-| `-log-file` | `helmdownloader.log` | Path for log output |
+| `-log-file` | (from config, else `helmdownloader.log`) | Path for log output; overrides the config `log_file` when set |
 | `-export-images` | (none) | Write the discovered image list (JSON) to this path after rendering, for security review |
 | `-import-images` | (none) | Read an approved image list (JSON) from this path when entering the Review screen, overriding the discovered set |
 | `-theme` | `auto` | TUI theme: `auto` (follow terminal), `light`, `dark`, `high-contrast`, `ocean`, or `matrix`. Named themes set a matching terminal background. Press `Ctrl+T` in the TUI to open the theme menu |

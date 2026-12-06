@@ -105,8 +105,15 @@ func Verify(path string) error {
 		if err != nil {
 			return fmt.Errorf("read tar: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg {
+		switch hdr.Typeflag {
+		case tar.TypeReg:
+		case tar.TypeDir, tar.TypeXGlobalHeader:
 			continue
+		default:
+			return fmt.Errorf("unsupported archive entry %q (type %q)", hdr.Name, string(hdr.Typeflag))
+		}
+		if _, dup := digests[hdr.Name]; dup {
+			return fmt.Errorf("duplicate archive entry %q", hdr.Name)
 		}
 		switch hdr.Name {
 		case "sha256sums.txt":
@@ -135,12 +142,14 @@ func Verify(path string) error {
 		return errors.New("bundle missing sha256sums.txt")
 	}
 	var mismatched []string
+	listed := map[string]bool{}
 	for line := range strings.SplitSeq(strings.TrimRight(string(sumsBytes), "\n"), "\n") {
 		parts := strings.SplitN(line, "  ", 2)
 		if len(parts) != 2 {
 			return fmt.Errorf("malformed checksum line %q", line)
 		}
 		wantHex, name := parts[0], parts[1]
+		listed[name] = true
 		gotHex, ok := digests[name]
 		if !ok {
 			mismatched = append(mismatched, name+" (missing from archive)")
@@ -150,6 +159,7 @@ func Verify(path string) error {
 			mismatched = append(mismatched, name+" (checksum mismatch)")
 		}
 	}
+	mismatched = append(mismatched, unlistedEntries(digests, listed)...)
 	if manifestBytes == nil {
 		return errors.New("bundle missing manifest.json")
 	}
@@ -169,6 +179,20 @@ func Verify(path string) error {
 		return fmt.Errorf("bundle verification failed:\n  %s", strings.Join(mismatched, "\n  "))
 	}
 	return nil
+}
+
+// unlistedEntries returns, sorted, every archive entry other than
+// sha256sums.txt itself that sha256sums.txt does not cover. Such a file would
+// be bundled without integrity protection.
+func unlistedEntries(digests map[string]string, listed map[string]bool) []string {
+	var out []string
+	for name := range digests {
+		if name != "sha256sums.txt" && !listed[name] {
+			out = append(out, name+" (not listed in sha256sums.txt)")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // digestRecorded reports whether d is a usable image digest for offline verify.
