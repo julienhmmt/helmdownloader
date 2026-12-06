@@ -2,11 +2,14 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/julienhmmt/helmdownloader/pkg/artifacthub"
 	"github.com/julienhmmt/helmdownloader/pkg/bundle"
@@ -37,16 +40,46 @@ func TestViewRendersEveryScreen(t *testing.T) {
 	base.bundlePath = "archives/argo-cd-5.51.6.tar.gz"
 	base.err = errors.New("boom")
 
-	states := []state{
-		stateSearch, stateSearching, statePreparing, stateResults, stateFilterInput,
-		stateVersions, stateReview, stateAddImage, stateDownloading,
-		stateDownloadReview, stateBundling, stateDone, stateError, stateThemeMenu,
+	// Each state must render a string unique to that screen, not just non-empty.
+	want := map[state]string{
+		stateSearch:         "Search ArtifactHub for a Helm chart:",
+		stateSearching:      "Searching ArtifactHub",
+		statePreparing:      "Pulling and rendering argo-cd 5.51.6",
+		stateResults:        "sort: stars",
+		stateFilterInput:    "Filter by",
+		stateVersions:       "enter select · / filter",
+		stateReview:         "Images · argo-cd 5.51.6",
+		stateAddImage:       "Add an image reference",
+		stateDownloading:    "Downloading images · argo-cd 5.51.6",
+		stateDownloadReview: "image(s) failed to download",
+		stateBundling:       "Assembling bundle",
+		stateDone:           "archives/argo-cd-5.51.6.tar.gz",
+		stateError:          "boom",
+		stateThemeMenu:      "Theme",
 	}
-	for _, s := range states {
+	for s, marker := range want {
 		m := base
 		m.state = s
-		out := m.render()
-		assert.NotEmpty(t, strings.TrimSpace(out), "state %d rendered empty", s)
+		out := stripANSI(m.render())
+		assert.Contains(t, out, marker, "state %d missing its screen marker", s)
+	}
+}
+
+func TestWindowSizeMsg_TinyTerminalsDoNotPanic(t *testing.T) {
+	sizes := []struct{ w, h int }{{0, 0}, {1, 1}, {10, 3}, {20, 5}}
+	for _, sz := range sizes {
+		t.Run(fmt.Sprintf("%dx%d", sz.w, sz.h), func(t *testing.T) {
+			m := newTestModel()
+			m.state = stateVersions
+			m.versions.SetItems(versionsToItems([]artifacthub.Version{{Version: "1.0.0"}}))
+			var got tea.Model
+			require.NotPanics(t, func() {
+				got, _ = m.Update(tea.WindowSizeMsg{Width: sz.w, Height: sz.h})
+				_ = got.(model).render()
+			})
+			assert.Equal(t, sz.w, got.(model).width)
+			assert.Equal(t, sz.h, got.(model).height)
+		})
 	}
 }
 

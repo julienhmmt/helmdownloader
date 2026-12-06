@@ -67,6 +67,10 @@ type model struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// reqSeq tags the current search/versions/prepare request. Results carrying
+	// an older seq belong to a cancelled or superseded request and are dropped.
+	reqSeq uint64
+
 	// bgIsDark is the effective palette darkness (from the active theme).
 	bgIsDark bool
 	// detectedIsDark is the terminal background darkness from
