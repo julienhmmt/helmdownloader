@@ -6,8 +6,18 @@ name: Go
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'img/**'
+      - '.agents/**'
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'img/**'
+      - '.agents/**'
 
 permissions:
   contents: read

@@ -10,7 +10,31 @@ triggers:
 
 Run these before saying a change is done. Prefer Make targets.
 
-## Minimum bar (always)
+## Docs-only fast path
+
+Use this only when **every** changed path is documentation or a documentation
+asset: Markdown files, `docs/**`, `img/**`, or `.agents/**`. Do not use it when
+Go sources, `go.mod`/`go.sum`, Makefile, scripts, config, or CI workflows change.
+
+```bash
+git diff --check
+
+# When README image references changed:
+python3 - <<'PY'
+import re
+from pathlib import Path
+s = Path('README.md').read_text()
+missing = [ref for ref in re.findall(r'!\[[^]]*\]\(([^)]+)\)', s)
+           if ref.startswith('img/') and not Path(ref).exists()]
+print('missing image refs:', missing if missing else 'none')
+PY
+```
+
+For docs-only changes, skip `make test-race`, `make go-lint`, and build smoke
+tests. Still review the rendered diff for broken links, stale names, and
+accidentally deleted content.
+
+## Minimum bar (Go/code changes)
 
 ```bash
 # 1. Format (if you touched .go files)
@@ -39,7 +63,7 @@ make go-lint
 
 ## CI parity
 
-GitHub Actions (`.github/workflows/go.yml`):
+GitHub Actions (`.github/workflows/go.yml`) skip docs-only pushes/PRs; otherwise they run:
 
 - `go build -v ./...`
 - `go vet ./...`
@@ -47,13 +71,15 @@ GitHub Actions (`.github/workflows/go.yml`):
 - `golangci-lint`
 - `govulncheck`
 
+The separate Plumber security scan still runs for docs-only changes.
+
 Local shortcut: `make security` covers vet + lint + vuln.
 
 ## Definition of done
 
 - [ ] Behavior matches request; no silent TODO left for the user.
 - [ ] Table-driven tests for new logic; fakes used for helm/registry seams.
-- [ ] `make test-race` green.
+- [ ] `make test-race` green for Go/code changes; docs-only fast path green otherwise.
 - [ ] Lint clean if Go sources changed.
 - [ ] Config/flag/README updated if a setting was added.
 - [ ] No secrets, logs, binaries, or `archives/` staged.
