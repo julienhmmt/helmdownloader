@@ -25,6 +25,7 @@ Module: `github.com/julienhmmt/helmdownloader` · Go **1.27+** · License **AGPL
 | New package logic, Go style, interfaces, concurrency | `/go-conventions` |
 | Writing or changing tests | `/testing` |
 | TUI screens / Bubble Tea model-update-view | `/tui` |
+| README/release screenshots under `img/` | `/screenshots` |
 | Config field, CLI flag, defaults | `/config` |
 | Before calling a change done | `/verify-change` |
 

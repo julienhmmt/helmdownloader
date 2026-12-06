@@ -4,7 +4,7 @@ A TUI (Terminal User Interface) application (**v0.6.1**) for downloading Helm ch
 
 Run `helmdownloader version` to print the binary identity (release builds inject the tag; `make build` uses `git describe`).
 
-![Search chart](img/helmdownload-0.3.0-1-search-chart.png)
+![Search chart](img/helmdownload-0.6.1-1-search-chart.png)
 
 ## Features
 
@@ -26,33 +26,33 @@ Run `helmdownloader version` to print the binary identity (release builds inject
 
 Search:
 
-![Search chart](img/helmdownload-0.3.0-1-search-chart.png)
+![Search chart](img/helmdownload-0.6.1-1-search-chart.png)
 
 Results:
 
-![List charts](img/helmdownload-0.3.0-2-list-charts.png)
+![List charts](img/helmdownload-0.6.1-2-list-charts.png)
 
 Versions:
 
-![Version picker](img/helmdownload-0.3.0-3-version-picker.png)
+![Version picker](img/helmdownload-0.6.1-3-version-picker.png)
 
 Review images:
 
-![Image selector](img/helmdownload-0.3.0-4-image-selector.png)
+![Image selector](img/helmdownload-0.6.1-4-image-selector.png)
 
 Download:
 
-![Downloading images](img/helmdownload-0.3.0-5-downloading-images.png)
+![Downloading images](img/helmdownload-0.6.1-5-downloading-images.png)
 
 Done:
 
-![Bundle created](img/helmdownload-0.3.0-6-bundle-created.png)
+![Bundle created](img/helmdownload-0.6.1-6-bundle-created.png)
 
 ### Themes
 
 | Light | Dark | High contrast | Ocean | Matrix |
 | ----- | ---- | ------------- | ----- | ------ |
-| ![Light](img/helmdownload-0.3.0-theme-light.png) | ![Dark](img/helmdownload-0.3.0-theme-dark.png) | ![High contrast](img/helmdownload-0.3.0-theme-high-contrast.png) | ![Ocean](img/helmdownload-0.3.0-theme-ocean.png) | ![Matrix](img/helmdownload-0.3.0-theme-matrix.png) |
+| ![Light](img/helmdownload-0.6.1-theme-light.png) | ![Dark](img/helmdownload-0.6.1-theme-dark.png) | ![High contrast](img/helmdownload-0.6.1-theme-high-contrast.png) | ![Ocean](img/helmdownload-0.6.1-theme-ocean.png) | ![Matrix](img/helmdownload-0.6.1-theme-matrix.png) |
 
 ## Prerequisites
 
@@ -258,6 +258,8 @@ DOCKER_CONFIG=/path/to/creds ./helmdownloader -registry-auth
 ```
 
 Prints the tool identity (`helmdownloader <version>`). Release builds inject the tag via ldflags; development builds report `dev` (or `git describe` when built with `make build`).
+
+![Version and verify output](img/helmdownload-0.6.1-version.png)
 
 #### verify
 
