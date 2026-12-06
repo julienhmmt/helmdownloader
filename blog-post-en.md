@@ -11,7 +11,7 @@ If you have ever had to deploy Kubernetes onto a platform with no Internet acces
 
 And the worst part with Helm isn't the chart itself. It's tracking down **every** container image it pulls in. Any serious chart hides a dozen of them: the main container, the sidecars, the initContainers, the metrics exporter, the admission webhook… Miss one, and your deployment is stuck in `ImagePullBackOff` at the worst possible moment.
 
-HelmDownloader (**v0.3.0**) solves exactly that problem.
+HelmDownloader (**v0.6.1**) solves exactly that problem.
 
 ## The starting point: a collection of bash scripts
 
@@ -36,12 +36,14 @@ The payoff is clear:
 - **Automatic image discovery.** No more hard-coded list. The tool runs `helm template`, recursively walks every rendered manifest, the top-level `values.yaml`, and every subchart `charts/*/values.yaml`, and extracts all image references — including the split `registry` / `repository` / `tag` / `digest` form many charts use. Pass `-values` / `-set` to surface images gated on non-default values.
 - **Faster bundling.** Image pulling is *daemonless* via [go-containerregistry](https://github.com/google/go-containerregistry): **no Docker required**. Images download in parallel with per-image progress, retries, and exponential backoff. A failed image doesn't abort the batch — you see the full failure set at once. Esc cancels a busy download while keeping partial successes.
 - **Verifiable bundles.** Every bundled file is sha256'd into `sha256sums.txt` (including `load.sh`), image manifest digests are pinned in `images.txt` and `manifest.json`, an SPDX 2.3 SBOM is written as `sbom.spdx.json`, and the generated `load.sh` verifies checksums before pushing.
-- **Integrity tooling.** `helmdownloader verify <bundle>` re-hashes everything offline after transfer; `helmdownloader diff <a> <b>` shows which images were added, removed, or changed between two chart versions.
+- **Integrity tooling.** `helmdownloader verify <bundle>` re-hashes everything offline after transfer (and rejects duplicate entries, unlisted files and symlinks); `helmdownloader diff <a> <b>` shows which images were added, removed, or changed between two chart versions.
+- **Headless batch mode.** `helmdownloader batch charts.yaml` bundles a whole list of charts with no TUI, for CI or cron. One failing chart doesn't stop the rest, and the exit code is non-zero unless every chart and image succeeded.
+- **Chart-only and partial bundles.** Charts with no images (CRD-only) bundle the chart alone. A bundle with missing images is marked `partial` in `manifest.json` and `HOWTO.txt`, and `-resume` reuses what was already pulled.
 - **Security review workflow.** Export the discovered image list as JSON (`-export-images`), hand it to a security team, re-import the approved set (`-import-images`). Invalid refs fail closed before download.
 - **Private registries.** `-registry-auth` uses the default Docker keychain (`docker login` / `podman login`, or `$DOCKER_CONFIG`).
 - **Smaller archives.** Pick `gzip` (`.tar.gz`) or `zstd` (`.tar.zst`) compression. A disk-space preflight and a hardened `-resume` flag (reuse tarballs only when content-hash and registry digest sidecars match) make big batches safe to retry.
 - **Themes.** Six palettes (`auto`, `light`, `dark`, `high-contrast`, `ocean`, `matrix`) via `-theme` or live with `Ctrl+T`.
-- **Shippable.** A static Go binary (v0.3.0), compiled for Linux, macOS and Windows, on amd64 and arm64. Drop it in, run it. `helmdownloader version` prints the embedded release tag.
+- **Shippable.** A static Go binary (v0.6.1), compiled for Linux, macOS and Windows, on amd64 and arm64. Drop it in, run it. `helmdownloader version` prints the embedded release tag.
 - **No Docker daemon.** No need to have `docker` nor `podman` on your connected machine for pulling — *HelmDownloader* uses an internal Go library (a container engine is only needed later, on the airgapped side, when running `load.sh`).
 - **Hermetic pulls.** Each `helm pull` runs against a private repository config and cache scoped to the work dir, so the tool ignores your global helm repos entirely. A stale or removed local repo can't break a pull with `Error: no cached repo found. (try 'helm repo update')` — no `helm repo update` needed first.
 
@@ -58,7 +60,7 @@ HelmDownloader is a **TUI** (terminal user interface) app that:
 5. **Downloads** the images (no Docker) and retags them for your private registry
 6. **Bundles** everything into a **single compressed archive** ready to cross the airgap
 
-The bundle it produces contains the chart, its `values.yaml`, each image as a tarball, an `images.txt` manifest mapping original references to their retagged versions (with pinned digests), a `manifest.json` provenance file (tool name + version, chart, codec, images), an SPDX 2.3 `sbom.spdx.json`, a `sha256sums.txt` checksum list, and a `load.sh` script that verifies checksums, then reloads and pushes everything to your registry on the other side. `load.sh` is idempotent (skips images already present) and honors `DRY_RUN=1`.
+The bundle it produces contains the chart, its `values.yaml`, each image as a tarball, an `images.txt` manifest mapping original references to their retagged versions (with pinned digests), a `manifest.json` provenance file (tool name + version, chart, codec, images), an SPDX 2.3 `sbom.spdx.json`, a `sha256sums.txt` checksum list, a `HOWTO.txt` handoff note, and a `load.sh` script that verifies checksums, then reloads and pushes everything to your registry on the other side. `load.sh` is idempotent (skips images already present) and honors `DRY_RUN=1`.
 
 This is the **airgap** use case in a nutshell: one file to transfer, one command to run on arrival.
 
@@ -101,9 +103,9 @@ Type a chart name (for example `argo-cd`), hit `Enter`, then navigate the result
 | Search | `Enter` to search, `Ctrl+T` themes, `Esc` to quit |
 | Results | `Enter` select, `/` fuzzy filter, `s` sort field, `o` direction, `f` filter field, `F` type filter, `Tab` cycle values |
 | Versions | `Enter` to select, `/` to filter |
-| Review | `Space` toggle, `a` add, `d` delete, `j`/`k` move, `PgUp`/`PgDn` page, `Enter` download |
-| Download | `Esc` cancel (keeps partial successes) |
-| Done | `n` new bundle, `q` quit |
+| Review | `Space` toggle, `a` add, `d` delete, `e` save review, `j`/`k` move, `PgUp`/`PgDn` page, `Enter` download |
+| Download | `Esc` twice to cancel (keeps partial successes) |
+| Done | `a` add another chart, `n` new session, `q` quit |
 
 ### Step 3 — Review the images
 
@@ -247,6 +249,16 @@ helmdownloader \
 helmdownloader version                              # binary identity (tag or dev)
 helmdownloader verify argo-cd-1.0.0-bundle.tar.gz   # offline integrity check
 helmdownloader diff old-bundle.tar.gz new-bundle.tar.gz
+helmdownloader batch charts.yaml                    # headless, many charts
+```
+
+`charts.yaml` is a plain list:
+
+```yaml
+charts:
+  - chart: bitnami/nginx
+    version: 15.1.0          # optional; omit for the latest
+  - chart: prometheus-community/kube-prometheus-stack
 ```
 
 ### Security review workflow
@@ -271,10 +283,11 @@ helmdownloader -registry-auth -registry-prefix registry.example.com/mirror
 
 ### Environment variables
 
-If the proxy is not set via CLI or config, HelmDownloader checks:
+If the proxy is not set via CLI or config, HelmDownloader follows the standard variables:
 
-- `HTTP_PROXY`
-- `HTTPS_PROXY`
+- `HTTP_PROXY` for HTTP traffic
+- `HTTPS_PROXY` for HTTPS traffic
+- `NO_PROXY` for hosts that bypass the proxy
 
 ## Why you should try it
 

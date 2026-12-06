@@ -196,6 +196,10 @@ log_level: "debug"
 log_file: "helmdownloader.log"
 ```
 
+A leading `~` is expanded in `output_dir`, `work_dir`, `temp_dir`, `log_file`,
+`export_images` and `import_images`. Quote it in YAML (`"~/bundles"`): an
+unquoted `~` is YAML null.
+
 CLI flags override the config file when set. Unset YAML fields keep built-in
 defaults. See `config.example.yaml` for field-by-field documentation, defaults,
 and the export/import security-review keys.
@@ -261,7 +265,7 @@ Prints the tool identity (`helmdownloader <version>`). Release builds inject the
 ./helmdownloader verify argo-cd-1.0.0-bundle.tar.gz
 ```
 
-Checks bundle integrity without contacting any registry: re-hashes every file listed in `sha256sums.txt` (including `load.sh`) and confirms `manifest.json` is well-formed with a non-empty digest for every image. Exits 0 if intact, 1 on any mismatch, 2 on bad usage. Use this on the airgapped side after transfer, before running `load.sh`.
+Checks bundle integrity without contacting any registry: re-hashes every file listed in `sha256sums.txt` (including `load.sh`) and confirms `manifest.json` is well-formed with a non-empty digest for every image. It also rejects duplicate archive entries, files not listed in `sha256sums.txt`, and symlinks or other non-regular entries, so a bundle edited after creation fails. Exits 0 if intact, 1 on any mismatch, 2 on bad usage. Use this on the airgapped side after transfer, before running `load.sh`.
 
 #### diff
 
@@ -329,7 +333,7 @@ load.sh                   # verifies checksums, then loads and pushes every imag
 HOWTO.txt                 # checksummed handoff instructions and completeness warning
 ```
 
-The `images.txt` manifest maps original references to their retagged counterparts and records the resolved manifest digest (`sha256:...`, or `-` when the registry reported none) of exactly what was bundled, making it easy to script and verify the import side on airgapped infrastructure.
+The `images.txt` manifest maps original references to their retagged counterparts and records the resolved manifest digest (`sha256:...`, or `-` when the registry reported none) of exactly what was bundled, making it easy to script and verify the import side on airgapped infrastructure. Images referenced only by digest (`repo@sha256:...`) are retagged `sha256-<hex>` rather than `latest`, so different digests of one repo never overwrite each other when `load.sh` pushes.
 
 Every bundle includes a checksummed `HOWTO.txt` with chart/version, platform, registry prefix, codec-matched verification/extraction commands, and Docker/Podman loading guidance. Chart-only bundles omit image-loading instructions. Custom values and `-set` overrides used for discovery are **not bundled** as deployment values; supply those separately and set chart image references to the destinations in `images.txt` before installation.
 

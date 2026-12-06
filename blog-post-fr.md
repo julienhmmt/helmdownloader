@@ -11,7 +11,7 @@ Si vous avez déjà eu à déployer Kubernetes sur une plateforme déconnectée 
 
 Et le pire dans Helm, ce n'est pas le chart. C'est de retrouver **toutes** les images de conteneurs qu'il embarque. Une seule chart un peu sérieuse en cache une dizaine : le conteneur principal, les sidecars, les initContainers, l'export de métriques, le webhook d'admission… Oubliez-en une, et votre déploiement reste bloqué en `ImagePullBackOff` au pire moment.
 
-HelmDownloader (**v0.3.0**) règle exactement ce problème.
+HelmDownloader (**v0.6.1**) règle exactement ce problème.
 
 ## Le point de départ : une collection de scripts bash
 
@@ -36,12 +36,14 @@ Le gain est net :
 - **Découverte automatique des images.** Fini la liste codée en dur. L'outil fait un `helm template`, parcourt récursivement tous les manifestes rendus, le `values.yaml` racine, et chaque `charts/*/values.yaml` de subchart, et extrait toutes les références d'images — y compris la forme éclatée `registry` / `repository` / `tag` / `digest` qu'utilisent beaucoup de charts. Passez `-values` / `-set` pour faire remonter les images conditionnées par des values non par défaut.
 - **Plus rapide pour bundler.** Le pull des images est *daemonless* via [go-containerregistry](https://github.com/google/go-containerregistry) : **pas besoin de Docker**. Les images se téléchargent en parallèle avec progression par image, retry et backoff exponentiel. Une image en échec n'interrompt pas le lot — on voit l'ensemble des échecs d'un coup. Esc annule un téléchargement en cours tout en conservant les succès partiels.
 - **Bundles vérifiables.** Chaque fichier du bundle est sha256'é dans `sha256sums.txt` (y compris `load.sh`), les digests de manifeste sont épinglés dans `images.txt` et `manifest.json`, un SBOM SPDX 2.3 est écrit en `sbom.spdx.json`, et le `load.sh` généré vérifie les checksums avant de pousser.
-- **Outils d'intégrité.** `helmdownloader verify <bundle>` recalcule les empreintes hors ligne après transfert ; `helmdownloader diff <a> <b>` montre quelles images ont été ajoutées, supprimées ou modifiées entre deux versions de chart.
+- **Outils d'intégrité.** `helmdownloader verify <bundle>` recalcule les empreintes hors ligne après transfert (et rejette les entrées dupliquées, les fichiers non listés et les liens symboliques) ; `helmdownloader diff <a> <b>` montre quelles images ont été ajoutées, supprimées ou modifiées entre deux versions de chart.
+- **Mode batch sans interface.** `helmdownloader batch charts.yaml` produit les bundles d'une liste de charts sans TUI, pour la CI ou cron. Un chart en échec n'arrête pas les suivants, et le code de sortie est non nul sauf si tous les charts et images ont réussi.
+- **Bundles sans image et partiels.** Un chart sans image (CRD seuls) produit un bundle contenant uniquement le chart. Un bundle avec des images manquantes est marqué `partial` dans `manifest.json` et `HOWTO.txt`, et `-resume` réutilise ce qui a déjà été téléchargé.
 - **Revue sécurité.** Exportez la liste d'images découverte en JSON (`-export-images`), faites-la valider par une équipe sécu, réimportez le jeu approuvé (`-import-images`). Les refs invalides échouent avant le téléchargement.
 - **Registries privées.** `-registry-auth` s'appuie sur le keychain Docker par défaut (`docker login` / `podman login`, ou `$DOCKER_CONFIG`).
 - **Archives plus légères.** Au choix, compression `gzip` (`.tar.gz`) ou `zstd` (`.tar.zst`). Un contrôle d'espace disque et un flag `-resume` renforcé (réutilise les tarballs seulement si les sidecars content-hash et digest registry correspondent) rendent les gros lots sûrs à relancer.
 - **Thèmes.** Six palettes (`auto`, `light`, `dark`, `high-contrast`, `ocean`, `matrix`) via `-theme` ou en direct avec `Ctrl+T`.
-- **Distribuable.** Un binaire Go statique (v0.3.0), compilé pour Linux, macOS et Windows, en amd64 et arm64. On le pose, il tourne. `helmdownloader version` affiche le tag de release embarqué.
+- **Distribuable.** Un binaire Go statique (v0.6.1), compilé pour Linux, macOS et Windows, en amd64 et arm64. On le pose, il tourne. `helmdownloader version` affiche le tag de release embarqué.
 - **Sans démon Docker.** Pas besoin d'avoir `docker` ou `podman` sur la machine de récolte pour le pull — *HelmDownloader* utilise une librairie Go interne (un moteur de conteneurs n'est nécessaire que plus tard, côté airgap, pour exécuter `load.sh`).
 - **Pulls hermétiques.** Chaque `helm pull` s'exécute avec une config et un cache de dépôts privés, isolés dans le répertoire de travail : l'outil ignore totalement vos dépôts helm globaux. Un dépôt local périmé ou supprimé ne peut plus casser un pull avec `Error: no cached repo found. (try 'helm repo update')` — inutile de lancer `helm repo update` au préalable.
 
@@ -58,7 +60,7 @@ HelmDownloader est une application **TUI** (interface en terminal) qui :
 5. **Télécharge** les images (sans Docker) et les retague pour votre registry privé
 6. **Assemble** le tout dans **une seule archive compressée** prête à traverser l'airgap
 
-Le bundle produit contient la chart, ses `values.yaml`, chaque image sous forme de tarball, un manifeste `images.txt` qui mappe les références d'origine vers leurs versions retaguées (avec digests épinglés), un fichier de provenance `manifest.json` (outil + version, chart, codec, images), un `sbom.spdx.json` SPDX 2.3, une liste de checksums `sha256sums.txt`, et un script `load.sh` qui vérifie les checksums, puis recharge et pousse tout vers votre registry de l'autre côté. `load.sh` est idempotent (saute les images déjà présentes) et respecte `DRY_RUN=1`.
+Le bundle produit contient la chart, ses `values.yaml`, chaque image sous forme de tarball, un manifeste `images.txt` qui mappe les références d'origine vers leurs versions retaguées (avec digests épinglés), un fichier de provenance `manifest.json` (outil + version, chart, codec, images), un `sbom.spdx.json` SPDX 2.3, une liste de checksums `sha256sums.txt`, une note de passation `HOWTO.txt`, et un script `load.sh` qui vérifie les checksums, puis recharge et pousse tout vers votre registry de l'autre côté. `load.sh` est idempotent (saute les images déjà présentes) et respecte `DRY_RUN=1`.
 
 C'est le cas d'usage **airgap** par excellence : un seul fichier à transférer, une seule commande à lancer à l'arrivée.
 
@@ -101,9 +103,9 @@ Tapez le nom d'une chart (par exemple `argo-cd`), `Entrée`, puis naviguez dans 
 | Recherche | `Entrée` pour chercher, `Ctrl+T` thèmes, `Échap` pour quitter |
 | Résultats | `Entrée` sélectionner, `/` filtre flou, `s` champ de tri, `o` sens, `f` champ de filtre, `F` saisir filtre, `Tab` parcourir les valeurs |
 | Versions | `Entrée` pour sélectionner, `/` pour filtrer |
-| Révision | `Espace` (dé)cocher, `a` ajouter, `d` supprimer, `j`/`k` déplacer, `PgUp`/`PgDn` page, `Entrée` télécharger |
-| Téléchargement | `Échap` annuler (conserve les succès partiels) |
-| Terminé | `n` nouveau bundle, `q` quitter |
+| Révision | `Espace` (dé)cocher, `a` ajouter, `d` supprimer, `e` enregistrer la revue, `j`/`k` déplacer, `PgUp`/`PgDn` page, `Entrée` télécharger |
+| Téléchargement | `Échap` deux fois pour annuler (conserve les succès partiels) |
+| Terminé | `a` ajouter un autre chart, `n` nouvelle session, `q` quitter |
 
 ### Étape 3 — Réviser les images
 
@@ -247,6 +249,16 @@ helmdownloader \
 helmdownloader version                              # identité du binaire (tag ou dev)
 helmdownloader verify argo-cd-1.0.0-bundle.tar.gz   # contrôle d'intégrité hors ligne
 helmdownloader diff old-bundle.tar.gz new-bundle.tar.gz
+helmdownloader batch charts.yaml                    # sans TUI, plusieurs charts
+```
+
+`charts.yaml` est une simple liste :
+
+```yaml
+charts:
+  - chart: bitnami/nginx
+    version: 15.1.0          # optionnel ; omis = dernière version
+  - chart: prometheus-community/kube-prometheus-stack
 ```
 
 ### Flux de revue sécurité
@@ -271,10 +283,11 @@ helmdownloader -registry-auth -registry-prefix registry.example.com/mirror
 
 ### Variables d'environnement
 
-Si le proxy n'est pas défini via la CLI ou la config, HelmDownloader vérifie :
+Si le proxy n'est pas défini via la CLI ou la config, HelmDownloader suit les variables standard :
 
-- `HTTP_PROXY`
-- `HTTPS_PROXY`
+- `HTTP_PROXY` pour le trafic HTTP
+- `HTTPS_PROXY` pour le trafic HTTPS
+- `NO_PROXY` pour les hôtes qui contournent le proxy
 
 ## Pourquoi vous devriez l'essayer
 
