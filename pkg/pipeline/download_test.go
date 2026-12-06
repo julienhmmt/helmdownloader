@@ -73,7 +73,7 @@ func (f *fakeSaver) Save(_ context.Context, srcRef, _, destPath string, _ regist
 			return "", err
 		}
 	}
-	return "sha256:fake", nil
+	return validDigest, nil
 }
 
 func (f *fakeSaver) attemptCount(ref string) int {
@@ -176,7 +176,7 @@ func (b *barrierSaver) Save(_ context.Context, _, _, destPath string, _ registry
 	if err := os.WriteFile(destPath, []byte("fake-tar"), 0o644); err != nil {
 		return "", err
 	}
-	return "sha256:fake", nil
+	return validDigest, nil
 }
 
 func (b *barrierSaver) peakInFlight() int {
@@ -279,7 +279,7 @@ func TestDownload_ResumeRejectsTruncatedTarball(t *testing.T) {
 	require.Len(t, entries, 2)
 	// The truncated ref is re-pulled rather than reused.
 	assert.Equal(t, 1, saver.attemptCount("docker.io/repo/cached:1"))
-	assert.Equal(t, "sha256:fake", entries[0].Digest)
+	assert.Equal(t, validDigest, entries[0].Digest)
 	assert.Equal(t, 1, saver.attemptCount("docker.io/repo/fresh:2"))
 }
 
@@ -301,7 +301,7 @@ func TestDownload_ResumeRejectsMissingSidecar(t *testing.T) {
 	assert.Empty(t, failures)
 	require.Len(t, entries, 2)
 	assert.Equal(t, 1, saver.attemptCount("docker.io/repo/cached:1"))
-	assert.Equal(t, "sha256:fake", entries[0].Digest)
+	assert.Equal(t, validDigest, entries[0].Digest)
 }
 
 func TestDownload_ResumeRejectsMissingContentHash(t *testing.T) {
@@ -322,7 +322,7 @@ func TestDownload_ResumeRejectsMissingContentHash(t *testing.T) {
 	assert.Empty(t, failures)
 	require.Len(t, entries, 1)
 	assert.Equal(t, 1, saver.attemptCount("docker.io/repo/cached:1"))
-	assert.Equal(t, "sha256:fake", entries[0].Digest)
+	assert.Equal(t, validDigest, entries[0].Digest)
 }
 
 func TestDownload_ResumeRejectsContentHashMismatch(t *testing.T) {

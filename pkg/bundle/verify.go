@@ -105,8 +105,12 @@ func Verify(path string) error {
 		if err != nil {
 			return fmt.Errorf("read tar: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg {
+		switch hdr.Typeflag {
+		case tar.TypeReg:
+		case tar.TypeDir, tar.TypeXGlobalHeader:
 			continue
+		default:
+			return fmt.Errorf("unsupported archive entry %q (type %q)", hdr.Name, string(hdr.Typeflag))
 		}
 		if _, dup := digests[hdr.Name]; dup {
 			return fmt.Errorf("duplicate archive entry %q", hdr.Name)

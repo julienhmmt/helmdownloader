@@ -433,3 +433,27 @@ func TestFileSHA256_MatchesBytesHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, hexSha256(data), got)
 }
+
+func TestVerify_RejectsSymlinkEntry(t *testing.T) {
+	path := buildTestBundle(t, "c", []ImageEntry{{SourceRef: "x:1", Digest: "sha256:abc"}})
+	contents, _ := readArchive(t, path)
+
+	out := filepath.Join(t.TempDir(), "evil.tar.gz")
+	f, err := os.Create(out)
+	require.NoError(t, err)
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	for name, data := range contents {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data))}))
+		_, err = tw.Write([]byte(data))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "images/x.tar", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gw.Close())
+	require.NoError(t, f.Close())
+
+	err = Verify(out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported archive entry")
+}
