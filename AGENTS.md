@@ -36,7 +36,7 @@ Module: `github.com/julienhmmt/helmdownloader` · Go **1.27+** · License **AGPL
 | Build | `make build` | `go build -o helmdownloader .` |
 | Release build | `make build-release` | stripped + trimpath |
 | Test | `make test` | `go test ./... -short -count=1` |
-| Test + race | `make test-race` | **required** before done (pipeline is concurrent) |
+| Test + race | `make test-race` | **required** before done for Go/code changes |
 | Smoke | `make smoke` | pipeline smoke tests (network/helm); not run by `make test` |
 | Lint | `make go-lint` | golangci-lint v2 |
 | Vet | `make go-vet` | |
@@ -50,7 +50,8 @@ Smoke tests need network/helm; they skip under `-short`.
 
 ## Hard rules
 
-1. **Always run `make test-race`** before considering a change done.
+1. **Run `make test-race`** before considering a Go/code change done.
+   Docs-only changes use the fast path in `/verify-change` instead.
 2. **Preserve test seams**: `imageSaver` and `helmClient` in `pkg/pipeline` —
    tests inject fakes; do not couple production types into test-only paths.
 3. **Config is one source of truth**: new setting = field on `config.Config` +
