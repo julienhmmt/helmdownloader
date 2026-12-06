@@ -22,6 +22,35 @@ import (
 // survive.
 var unsafeNameChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 
+// digestPattern is the only accepted shape of a recorded image digest. Anything
+// else (including values with newlines) must never reach load.sh or sidecars.
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidDigest reports whether d is a well-formed "sha256:<64 lowercase hex>"
+// image digest.
+func ValidDigest(d string) bool {
+	return digestPattern.MatchString(d)
+}
+
+// ReplaceUnsafeChars replaces every character outside [a-zA-Z0-9_.-] with "_".
+func ReplaceUnsafeChars(s string) string {
+	return unsafeNameChars.ReplaceAllString(s, "_")
+}
+
+// FileSHA256 streams path and returns its hex-encoded sha256.
+func FileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // safeBundleName makes a chart name or version safe as a single filename
 // component: it first collapses any ".." traversal sequence to "_", then
 // replaces path separators and other unsafe characters with "_". Both steps
@@ -29,7 +58,7 @@ var unsafeNameChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 // explicit ".." pass is what prevents escaping OutputDir via filepath.Join.
 func safeBundleName(s string) string {
 	s = strings.ReplaceAll(s, "..", "_")
-	s = strings.Trim(unsafeNameChars.ReplaceAllString(s, "_"), "_")
+	s = strings.Trim(ReplaceUnsafeChars(s), "_")
 	if s == "" {
 		return "unknown"
 	}
@@ -254,7 +283,7 @@ func buildLoadScript(images []ImageEntry) string {
 	b.WriteString("}\n\n")
 	for _, image := range images {
 		name := "images/" + filepath.Base(image.TarPath)
-		if image.Digest != "" {
+		if ValidDigest(image.Digest) {
 			fmt.Fprintf(&b, "# %s\n", image.Digest)
 		}
 		fmt.Fprintf(&b, "load_and_push %s %s\n", shellQuote(name), shellQuote(image.DestRef))
@@ -319,6 +348,5 @@ func writeBytesMode(tarWriter *tar.Writer, name string, data []byte, mode int64)
 	if _, err := tarWriter.Write(data); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return hexSha256(data), nil
 }

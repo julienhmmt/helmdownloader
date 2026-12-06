@@ -72,6 +72,7 @@ func TestCreate_HandoffIntegrity(t *testing.T) {
 }
 
 func TestCreate_WritesAllEntries(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
 	work := t.TempDir()
 	out := t.TempDir()
 	chart := writeTemp(t, work, "argo-cd-1.0.0.tgz", "chart-bytes")
@@ -85,7 +86,7 @@ func TestCreate_WritesAllEntries(t *testing.T) {
 		Values:       "replicaCount: 1\n",
 		OutputDir:    out,
 		Images: []ImageEntry{
-			{TarPath: img1, SourceRef: "quay.io/x:1", DestRef: "rgy.local/quay.io/x:1", Digest: "sha256:aaa"},
+			{TarPath: img1, SourceRef: "quay.io/x:1", DestRef: "rgy.local/quay.io/x:1", Digest: digest},
 			{TarPath: img2, SourceRef: "redis:7", DestRef: "rgy.local/docker.io/library/redis:7"},
 		},
 	})
@@ -103,10 +104,10 @@ func TestCreate_WritesAllEntries(t *testing.T) {
 
 	// images.txt records source, dest, tar name, and digest (or "-" when absent).
 	manifest := contents["images.txt"]
-	assert.Contains(t, manifest, "quay.io/x:1\trgy.local/quay.io/x:1\timages/img1.tar\tsha256:aaa")
+	assert.Contains(t, manifest, "quay.io/x:1\trgy.local/quay.io/x:1\timages/img1.tar\t"+digest)
 	assert.Contains(t, manifest, "images/img2.tar\t-")
 	// A known digest is emitted as a comment above its load_and_push line.
-	assert.Contains(t, contents["load.sh"], "# sha256:aaa")
+	assert.Contains(t, contents["load.sh"], "# "+digest)
 
 	// sha256sums.txt covers every payload file including load.sh (not itself).
 	sums := contents["sha256sums.txt"]
@@ -131,7 +132,7 @@ func TestCreate_WritesAllEntries(t *testing.T) {
 	require.Contains(t, contents, "manifest.json")
 	assert.Contains(t, contents["manifest.json"], `"tool": "helmdownloader"`)
 	assert.Contains(t, contents["manifest.json"], `"toolVersion":`)
-	assert.Contains(t, contents["manifest.json"], "sha256:aaa")
+	assert.Contains(t, contents["manifest.json"], digest)
 	assert.Contains(t, sums, "  manifest.json")
 }
 
@@ -265,4 +266,24 @@ func TestBuildLoadScript_IsValidShell(t *testing.T) {
 func TestShellQuote_EscapesSingleQuotes(t *testing.T) {
 	assert.Equal(t, `'plain'`, shellQuote("plain"))
 	assert.Equal(t, `'a'\''b'`, shellQuote("a'b"))
+}
+
+func TestBuildLoadScript_RejectsMalformedDigest(t *testing.T) {
+	tests := []struct {
+		name       string
+		digest     string
+		wantDigest bool
+	}{
+		{name: "valid digest recorded", digest: "sha256:" + strings.Repeat("0", 64), wantDigest: true},
+		{name: "newline injection dropped", digest: "sha256:x\nrm -rf / # ", wantDigest: false},
+		{name: "short hex dropped", digest: "sha256:abc", wantDigest: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := buildLoadScript([]ImageEntry{{TarPath: "/w/i.tar", SourceRef: "x:1", DestRef: "r/x:1", Digest: tt.digest}})
+			assert.NotContains(t, script, "rm -rf")
+			assert.Contains(t, script, "load_and_push 'images/i.tar' 'r/x:1'", "image must still be loaded")
+			assert.Equal(t, tt.wantDigest, strings.Contains(script, "# "+tt.digest))
+		})
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+
 	"github.com/julienhmmt/helmdownloader/pkg/artifacthub"
+	"github.com/julienhmmt/helmdownloader/pkg/bundle"
 	"github.com/julienhmmt/helmdownloader/pkg/config"
 	"github.com/julienhmmt/helmdownloader/pkg/log"
 	"github.com/julienhmmt/helmdownloader/pkg/registry"
@@ -130,18 +134,70 @@ func TestDownload_PartitionsFailures(t *testing.T) {
 	assert.Error(t, failures[0].Err)
 }
 
+// barrierSaver blocks each Save until `limit` saves are in flight at once, then
+// releases them all. Peak counts the maximum concurrent saves observed, so a
+// test can prove parallelism without sleeping and detect limit overruns.
+type barrierSaver struct {
+	limit   int
+	release chan struct{}
+	once    sync.Once
+
+	mu       sync.Mutex
+	inFlight int
+	peak     int
+}
+
+func newBarrierSaver(limit int) *barrierSaver {
+	return &barrierSaver{limit: limit, release: make(chan struct{})}
+}
+
+func (b *barrierSaver) Save(_ context.Context, _, _, destPath string, _ registry.BytesFunc) (string, error) {
+	b.mu.Lock()
+	b.inFlight++
+	if b.inFlight > b.peak {
+		b.peak = b.inFlight
+	}
+	reached := b.inFlight == b.limit
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.inFlight--
+		b.mu.Unlock()
+	}()
+
+	if reached {
+		b.once.Do(func() { close(b.release) })
+	}
+	select {
+	case <-b.release:
+	case <-time.After(5 * time.Second):
+		return "", fmt.Errorf("barrier: %d saves never ran in parallel", b.limit)
+	}
+	if err := os.WriteFile(destPath, []byte("fake-tar"), 0o644); err != nil {
+		return "", err
+	}
+	return "sha256:fake", nil
+}
+
+func (b *barrierSaver) peakInFlight() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.peak
+}
+
 func TestDownload_RespectsConcurrencyLimit(t *testing.T) {
 	refs := make([]string, 12)
 	for i := range refs {
 		refs[i] = fmt.Sprintf("repo/img:%d", i)
 	}
-	saver := &fakeSaver{delay: 10 * time.Millisecond}
+	saver := newBarrierSaver(3)
 	pl := newTestPipeline(saver, 3)
 
-	_, _, err := pl.Download(context.Background(), Prepared{WorkDir: t.TempDir()}, refs, nil, nil)
+	entries, failures, err := pl.Download(context.Background(), Prepared{WorkDir: t.TempDir()}, refs, nil, nil)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, saver.peak, 3, "exceeded concurrency limit")
-	assert.Greater(t, saver.peak, 1, "did not run in parallel")
+	assert.Empty(t, failures, "barrier timed out: pulls did not run 3 in parallel")
+	assert.Len(t, entries, len(refs))
+	assert.Equal(t, 3, saver.peakInFlight(), "limit must be reached and never exceeded")
 }
 
 func TestDownload_ReportsProgressOncePerImage(t *testing.T) {
@@ -164,11 +220,15 @@ func TestDownload_ReportsProgressOncePerImage(t *testing.T) {
 	assert.Equal(t, int32(len(refs)), maxCurrent)
 }
 
+// validDigest is a well-formed registry digest (sha256:<64 hex>), as the
+// resume gate requires before reusing a tarball.
+const validDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 // writeResumeSidecarsForTest writes .digest and a matching .sha256 for path.
 func writeResumeSidecarsForTest(t *testing.T, tarPath, regDigest string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(tarPath+".digest", []byte(regDigest), 0o644))
-	sum, err := fileSHA256(tarPath)
+	sum, err := bundle.FileSHA256(tarPath)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(tarPath+".sha256", []byte(sum), 0o644))
 }
@@ -186,7 +246,7 @@ func TestDownload_ResumeReusesExistingTarball(t *testing.T) {
 	require.NoError(t, os.MkdirAll(imagesDir, 0o755))
 	cachedTar := filepath.Join(imagesDir, tarballName("repo/cached:1"))
 	writeMinimalTar(t, cachedTar)
-	writeResumeSidecarsForTest(t, cachedTar, "sha256:cached")
+	writeResumeSidecarsForTest(t, cachedTar, validDigest)
 
 	entries, failures, err := pl.Download(context.Background(), Prepared{WorkDir: workDir}, refs, nil, nil)
 	require.NoError(t, err)
@@ -194,7 +254,7 @@ func TestDownload_ResumeReusesExistingTarball(t *testing.T) {
 	require.Len(t, entries, 2)
 	// The cached ref is reused (no Save call) and keeps its recorded digest.
 	assert.Equal(t, 0, saver.attemptCount("docker.io/repo/cached:1"))
-	assert.Equal(t, "sha256:cached", entries[0].Digest)
+	assert.Equal(t, validDigest, entries[0].Digest)
 	// The fresh ref is pulled normally.
 	assert.Equal(t, 1, saver.attemptCount("docker.io/repo/fresh:2"))
 }
@@ -323,7 +383,7 @@ func TestDownload_WritesContentHashSidecar(t *testing.T) {
 	require.NoError(t, err)
 	sumBytes, err := os.ReadFile(tarPath + ".sha256")
 	require.NoError(t, err)
-	got, err := fileSHA256(tarPath)
+	got, err := bundle.FileSHA256(tarPath)
 	require.NoError(t, err)
 	assert.Equal(t, got, strings.TrimSpace(string(sumBytes)))
 }
@@ -516,4 +576,87 @@ func TestDownload_DeduplicatesRefs(t *testing.T) {
 	assert.Equal(t, "quay.io/a/x:1", entries[0].SourceRef)
 	assert.Equal(t, "quay.io/b/y:2", entries[1].SourceRef)
 	assert.Equal(t, 1, saver.attemptCount("quay.io/a/x:1"))
+}
+
+func TestReusableTarball_RejectsMalformedDigest(t *testing.T) {
+	tests := []struct {
+		name   string
+		digest string
+		reuse  bool
+	}{
+		{name: "valid digest", digest: validDigest, reuse: true},
+		{name: "newline injection", digest: validDigest + "\n'; rm -rf / #", reuse: false},
+		{name: "short hex", digest: "sha256:abc", reuse: false},
+		{name: "uppercase hex", digest: "sha256:" + strings.Repeat("A", 64), reuse: false},
+		{name: "wrong algorithm", digest: "md5:" + strings.Repeat("a", 32), reuse: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pl := newTestPipeline(&fakeSaver{}, 1)
+			tarPath := filepath.Join(t.TempDir(), "x.tar")
+			writeMinimalTar(t, tarPath)
+			writeResumeSidecarsForTest(t, tarPath, tt.digest)
+
+			got, ok := pl.reusableTarball(tarPath)
+			assert.Equal(t, tt.reuse, ok)
+			if tt.reuse {
+				assert.Equal(t, tt.digest, got)
+			} else {
+				assert.Empty(t, got)
+			}
+		})
+	}
+}
+
+func TestDownload_FailedPullWritesNoSidecars(t *testing.T) {
+	refs := []string{"ok/one:1", "bad/two:2"}
+	saver := &fakeSaver{failRefs: map[string]bool{"docker.io/bad/two:2": true}}
+	pl := newTestPipeline(saver, 2)
+	workDir := t.TempDir()
+
+	_, failures, err := pl.Download(context.Background(), Prepared{WorkDir: workDir}, refs, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, failures, 1)
+
+	failedTar := filepath.Join(workDir, "images", tarballName("bad/two:2"))
+	_, errDigest := os.Stat(failedTar + ".digest")
+	_, errSum := os.Stat(failedTar + ".sha256")
+	assert.True(t, os.IsNotExist(errDigest), "failed pull must not record a digest sidecar")
+	assert.True(t, os.IsNotExist(errSum), "failed pull must not record a content hash sidecar")
+}
+
+// statusSaver fails every Save with the given error and counts the calls.
+type statusSaver struct {
+	err   error
+	calls int
+}
+
+func (s *statusSaver) Save(_ context.Context, _, _, _ string, _ registry.BytesFunc) (string, error) {
+	s.calls++
+	return "", s.err
+}
+
+func TestSaveWithRetry_PermanentStatusesNotRetried(t *testing.T) {
+	tests := []struct {
+		name         string
+		status       int
+		wantAttempts int
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, wantAttempts: 1},
+		{name: "forbidden", status: http.StatusForbidden, wantAttempts: 1},
+		{name: "not found", status: http.StatusNotFound, wantAttempts: 1},
+		{name: "server error retried", status: http.StatusInternalServerError, wantAttempts: 3},
+		{name: "too many requests retried", status: http.StatusTooManyRequests, wantAttempts: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saver := &statusSaver{err: fmt.Errorf("pull: %w", &transport.Error{StatusCode: tt.status})}
+			pl := newTestPipeline(saver, 1)
+			pl.cfg.Retries = 2
+
+			_, err := pl.saveWithRetry(context.Background(), "x:1", "rgy.local/x:1", filepath.Join(t.TempDir(), "x.tar"), nil)
+			require.Error(t, err)
+			assert.Equal(t, tt.wantAttempts, saver.calls)
+		})
+	}
 }

@@ -5,16 +5,16 @@ package pipeline
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
+	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/julienhmmt/helmdownloader/pkg/artifacthub"
@@ -146,7 +146,10 @@ func (p *Pipeline) Prepare(ctx context.Context, pkg artifacthub.Package, version
 	} else {
 		sources = append(sources, subValues...)
 	}
-	extracted := images.Extract(sources...)
+	extracted, skipped := images.ExtractChecked(sources...)
+	if skipped > 0 {
+		p.logger.Infof("warning: skipped %d unparsable YAML document(s); some images may be missing", skipped)
+	}
 	p.logger.Infof("discovered %d images", len(extracted))
 	for _, img := range extracted {
 		p.logger.Debugf("  image: %s", img.Ref)
@@ -257,12 +260,15 @@ func (p *Pipeline) Download(ctx context.Context, prepared Prepared, refs []strin
 					DestRef:   destRef,
 					Digest:    digest,
 				}}
-				// Record registry digest + content hash beside the tarball so a
-				// later --resume run can reuse it without re-pulling and still
-				// pin the bundle with verified file bytes.
-				writeResumeSidecars(tarPath, digest)
 			}
 			mu.Unlock()
+			if err == nil {
+				// Record registry digest + content hash beside the tarball so a
+				// later --resume run can reuse it without re-pulling and still
+				// pin the bundle with verified file bytes. Written outside the
+				// lock: each ref writes only its own sidecar files.
+				writeResumeSidecars(tarPath, digest)
+			}
 
 			if err != nil {
 				p.logger.Errorf("failed to save %s: %v", ref, err)
@@ -350,7 +356,7 @@ func (p *Pipeline) saveWithRetry(ctx context.Context, srcRef, destRef, tarPath s
 		if digest, err = p.puller.Save(ctx, srcRef, destRef, tarPath, onBytes); err == nil {
 			return digest, nil
 		}
-		if ctx.Err() != nil || attempt == attempts {
+		if ctx.Err() != nil || attempt == attempts || permanentError(err) {
 			break
 		}
 		p.logger.Debugf("retry %d/%d for %s after %s: %v", attempt, attempts-1, srcRef, delay, err)
@@ -362,6 +368,20 @@ func (p *Pipeline) saveWithRetry(ctx context.Context, srcRef, destRef, tarPath s
 		delay *= 2
 	}
 	return "", err
+}
+
+// permanentError reports whether err is a registry rejection that a retry
+// cannot fix: unauthorized, forbidden, or not found.
+func permanentError(err error) bool {
+	var terr *transport.Error
+	if !errors.As(err, &terr) {
+		return false
+	}
+	switch terr.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return true
+	}
+	return false
 }
 
 // Bundle assembles the downloaded image entries, the chart, and its values into
@@ -427,20 +447,6 @@ func contentHashSidecarPath(tarPath string) string {
 	return tarPath + ".sha256"
 }
 
-// fileSHA256 streams path and returns its hex-encoded sha256.
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // writeResumeSidecars records the registry manifest digest and a content hash
 // of the tarball for later --resume runs. Failure is non-fatal: the tarball is
 // still valid; resume just will not reuse it without both sidecars matching.
@@ -448,7 +454,7 @@ func writeResumeSidecars(tarPath, registryDigest string) {
 	if registryDigest != "" {
 		_ = os.WriteFile(digestSidecarPath(tarPath), []byte(registryDigest), 0o600)
 	}
-	sum, err := fileSHA256(tarPath)
+	sum, err := bundle.FileSHA256(tarPath)
 	if err != nil {
 		return
 	}
@@ -471,8 +477,8 @@ func (p *Pipeline) reusableTarball(tarPath string) (string, bool) {
 		return "", false
 	}
 	digest := strings.TrimSpace(string(data))
-	if digest == "" {
-		p.logger.Debugf("resume: %s has empty digest sidecar, re-pulling", tarPath)
+	if !bundle.ValidDigest(digest) {
+		p.logger.Debugf("resume: %s has malformed digest sidecar, re-pulling", tarPath)
 		return "", false
 	}
 	wantContent, err := os.ReadFile(contentHashSidecarPath(tarPath))
@@ -480,7 +486,7 @@ func (p *Pipeline) reusableTarball(tarPath string) (string, bool) {
 		p.logger.Debugf("resume: %s missing content hash sidecar, re-pulling", tarPath)
 		return "", false
 	}
-	got, err := fileSHA256(tarPath)
+	got, err := bundle.FileSHA256(tarPath)
 	if err != nil || got != strings.TrimSpace(string(wantContent)) {
 		p.logger.Debugf("resume: %s content hash mismatch, re-pulling", tarPath)
 		return "", false
@@ -519,8 +525,6 @@ func tarballComplete(tarPath string) bool {
 	return true
 }
 
-var unsafeChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
-
 // uniqueRefs returns refs without repeats, keeping first-occurrence order.
 func uniqueRefs(refs []string) []string {
 	seen := make(map[string]struct{}, len(refs))
@@ -541,7 +545,7 @@ func uniqueRefs(refs []string) []string {
 // the same filename — which would let concurrent pulls O_TRUNC each other's
 // tarball and silently corrupt the bundle.
 func tarballName(ref string) string {
-	safe := unsafeChars.ReplaceAllString(ref, "_")
+	safe := bundle.ReplaceUnsafeChars(ref)
 	safe = strings.Trim(safe, "_")
 	sum := sha256.Sum256([]byte(ref))
 	return fmt.Sprintf("%s-%x.tar", safe, sum[:4])

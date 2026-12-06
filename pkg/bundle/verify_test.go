@@ -370,3 +370,66 @@ func TestDiff_ReadsOnlyManifest(t *testing.T) {
 	assert.Equal(t, "sha256:aaa", result.Changed[0].FromDigest)
 	assert.Equal(t, "sha256:bbb", result.Changed[0].ToDigest)
 }
+
+// writeRawGzipTar writes entries in order (duplicates allowed) as a .tar.gz.
+// writeGzipTar cannot do this because its input is a map.
+func writeRawGzipTar(t *testing.T, dir, name string, entries [][2]string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	for _, e := range entries {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: e[0], Mode: 0o644, Size: int64(len(e[1]))}))
+		_, err = tw.Write([]byte(e[1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gw.Close())
+	require.NoError(t, f.Close())
+	return path
+}
+
+func TestVerify_ArchiveIntegrityViolations(t *testing.T) {
+	tests := []struct {
+		name    string
+		extra   [][2]string // appended after the intact bundle's entries
+		wantErr string
+	}{
+		{
+			name:    "duplicate entry name",
+			extra:   [][2]string{{"load.sh", "echo smuggled"}},
+			wantErr: "duplicate archive entry",
+		},
+		{
+			name:    "entry not listed in sha256sums",
+			extra:   [][2]string{{"extra.sh", "echo hi"}},
+			wantErr: "extra.sh (not listed in sha256sums.txt)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := buildTestBundle(t, "c", []ImageEntry{{SourceRef: "x:1", Digest: "sha256:abc"}})
+			contents, _ := readArchive(t, path)
+			entries := make([][2]string, 0, len(contents)+len(tt.extra))
+			for name, data := range contents {
+				entries = append(entries, [2]string{name, data})
+			}
+			entries = append(entries, tt.extra...)
+			tampered := writeRawGzipTar(t, t.TempDir(), "tampered.tar.gz", entries)
+
+			err := Verify(tampered)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestFileSHA256_MatchesBytesHash(t *testing.T) {
+	data := []byte("some tarball bytes")
+	path := writeTemp(t, t.TempDir(), "x.tar", string(data))
+	got, err := FileSHA256(path)
+	require.NoError(t, err)
+	assert.Equal(t, hexSha256(data), got)
+}
