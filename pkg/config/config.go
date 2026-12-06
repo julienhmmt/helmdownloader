@@ -180,7 +180,39 @@ func Load(path string) (Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return cfg, err
 	}
+	if err := expandPaths(&cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+// expandPaths expands a leading "~" in every path-valued setting.
+func expandPaths(cfg *Config) error {
+	paths := []*string{
+		&cfg.OutputDir, &cfg.WorkDir, &cfg.TempDir,
+		&cfg.LogFile, &cfg.ExportImages, &cfg.ImportImages,
+	}
+	for _, p := range paths {
+		expanded, err := expandHome(*p)
+		if err != nil {
+			return err
+		}
+		*p = expanded
+	}
+	return nil
+}
+
+// expandHome replaces a leading "~" or "~/" with the user's home directory.
+// Anything else (including "~user/...") is returned unchanged.
+func expandHome(path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("expand %q: %w", path, err)
+	}
+	return filepath.Join(home, path[1:]), nil
 }
 
 // DefaultPath returns the config file path to load when -config is not set.
