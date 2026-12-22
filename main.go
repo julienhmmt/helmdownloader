@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/julienhmmt/helmdownloader/internal/tui"
@@ -19,17 +18,6 @@ import (
 	"github.com/julienhmmt/helmdownloader/pkg/log"
 	"github.com/julienhmmt/helmdownloader/pkg/version"
 )
-
-// stringSlice is a flag.Value that accumulates repeated flag occurrences, so
-// "-values a.yaml -values b.yaml" yields ["a.yaml", "b.yaml"].
-type stringSlice []string
-
-func (s *stringSlice) String() string { return strings.Join(*s, ",") }
-
-func (s *stringSlice) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
 
 func main() {
 	if len(os.Args) >= 2 {
@@ -48,91 +36,17 @@ func main() {
 			return
 		}
 	}
-	var valuesFiles, setValues stringSlice
-	flag.Var(&valuesFiles, "values", "extra values file for image discovery (repeatable)")
-	flag.Var(&setValues, "set", "values override key=value for image discovery (repeatable)")
-	configPath := flag.String("config", config.DefaultPath(), "path to config file")
-	outputDir := flag.String("output", "", "override output directory for bundles")
-	workDir := flag.String("work-dir", "", "override work directory for intermediate files (charts, images)")
-	tempDir := flag.String("temp-dir", "", "override the parent directory for temporary work dirs (default: system temp dir, e.g. /tmp)")
-	concurrency := flag.Int("concurrency", 0, "override max parallel image downloads (default 4)")
-	retries := flag.Int("retries", -1, "override retry attempts per failed image pull (default 2)")
-	prefix := flag.String("registry-prefix", "", "override the private registry prefix")
-	platform := flag.String("platform", "", "override the image platform (e.g. linux/amd64)")
-	resume := flag.Bool("resume", false, "reuse image tarballs already present in a persistent work dir")
-	registryAuth := flag.Bool("registry-auth", false, "enable authenticated pulls from private registries using the default Docker keychain ($DOCKER_CONFIG or ~/.docker/config.json)")
-	compression := flag.String("compression", "", "bundle compression: gzip (default) or zstd")
-	minFreeDiskMB := flag.Int("min-free-mb", -1, "minimum free disk space in MiB before download (0 disables)")
-	proxy := flag.String("proxy", "", "override proxy URL (e.g. http://proxy.domain.local:3128)")
-	verbose := flag.Bool("v", false, "enable verbose logging (shortcut for --log-level=debug)")
-	logLevel := flag.String("log-level", "", "set log level: silent, info, or debug (default: info)")
-	logFile := flag.String("log-file", "", "path for log output (default: config log_file, else helmdownloader.log)")
+	shared := addConfigFlags(flag.CommandLine)
 	exportImages := flag.String("export-images", "", "write the discovered image list (JSON) to this path after rendering, for security review")
 	importImages := flag.String("import-images", "", "read an approved image list (JSON) from this path when entering Review, overriding the discovered set")
 	theme := flag.String("theme", "", "TUI theme: auto (default, follow terminal), light, dark, high-contrast, ocean, or matrix")
 	flag.Parse()
 
-	cfg, err := loadConfig(flag.CommandLine, *configPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
-		os.Exit(1)
-	}
-	if *outputDir != "" {
-		cfg.OutputDir = *outputDir
-	}
-	if *workDir != "" {
-		cfg.WorkDir = *workDir
-	}
-	if *tempDir != "" {
-		cfg.TempDir = *tempDir
-	}
-	cfg, err = resolveWorkDir(cfg)
+	cfg, err := shared.load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	if *concurrency > 0 {
-		cfg.Concurrency = *concurrency
-	}
-	if *retries >= 0 {
-		cfg.Retries = *retries
-	}
-	if *prefix != "" {
-		cfg.RegistryPrefix = *prefix
-	}
-	if *platform != "" {
-		cfg.Platform = *platform
-	}
-	if len(valuesFiles) > 0 {
-		cfg.ValuesFiles = valuesFiles
-	}
-	if len(setValues) > 0 {
-		cfg.SetValues = setValues
-	}
-	if *resume {
-		cfg.Resume = true
-	}
-	if *registryAuth {
-		cfg.RegistryAuth = true
-	}
-	if *compression != "" {
-		cfg.Compression = *compression
-	}
-	if *minFreeDiskMB >= 0 {
-		cfg.MinFreeDiskMB = *minFreeDiskMB
-	}
-	if *proxy != "" {
-		cfg.HTTPSProxy = *proxy
-	}
-	if *verbose {
-		cfg.Verbose = true
-		cfg.LogLevel = "debug"
-	}
-	if *logLevel != "" {
-		cfg.LogLevel = *logLevel
-		cfg.Verbose = true
-	}
-	cfg.LogFile = resolveLogFile(cfg.LogFile, *logFile)
 	if *exportImages != "" {
 		cfg.ExportImages = *exportImages
 	}
@@ -206,32 +120,32 @@ func resolveWorkDir(cfg config.Config) (config.Config, error) {
 	return cfg, nil
 }
 
-// runBatch runs the batch subcommand: `helmdownloader batch [-config path] <list.yaml>`.
-// It downloads every chart in the YAML list headlessly. All settings other than
-// the config path come from the config file (registry prefix, output dir, etc.).
+// runBatch runs the batch subcommand: `helmdownloader batch [flags] <list.yaml>`.
+// It downloads every chart in the YAML list headlessly. It takes the same flags
+// as the TUI, except those that only make sense with a screen or a single chart
+// (-theme, -export-images, -import-images).
 func runBatch(args []string) {
 	fs := flag.NewFlagSet("batch", flag.ExitOnError)
-	configPath := fs.String("config", config.DefaultPath(), "path to config file")
+	shared := addConfigFlags(fs)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "usage: helmdownloader batch [flags] <charts.yaml>")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	rest := fs.Args()
 	if len(rest) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: helmdownloader batch [-config path] <charts.yaml>")
+		fs.Usage()
 		os.Exit(2)
 	}
 
-	cfg, err := loadConfig(fs, *configPath)
+	cfg, err := shared.load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
-		os.Exit(1)
-	}
-	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	cfg, err = resolveWorkDir(cfg)
-	if err != nil {
+	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
