@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/julienhmmt/helmdownloader/pkg/artifacthub"
 	"github.com/julienhmmt/helmdownloader/pkg/bundle"
@@ -51,13 +52,13 @@ func run(ctx context.Context, client resolver, pl runner, refs []ChartRef, out i
 			break
 		}
 		fmt.Fprintf(out, "[%d/%d] %s ... ", i+1, total, ref)
-		path, imgFailed, err := processChart(ctx, client, pl, ref)
+		path, gaps, err := processChart(ctx, client, pl, ref)
 		if err != nil {
 			fmt.Fprintf(out, "FAILED: %v\n", err)
 			continue
 		}
-		if imgFailed > 0 {
-			fmt.Fprintf(out, "PARTIAL (%d image(s) failed) -> %s\n", imgFailed, path)
+		if len(gaps) > 0 {
+			fmt.Fprintf(out, "PARTIAL (%s) -> %s\n", strings.Join(gaps, ", "), path)
 		} else {
 			succeeded++
 			fmt.Fprintf(out, "ok -> %s\n", path)
@@ -71,16 +72,16 @@ func run(ctx context.Context, client resolver, pl runner, refs []ChartRef, out i
 }
 
 // processChart resolves, prepares, downloads, and bundles one chart. It returns
-// the bundle path and the number of images that failed to download (the bundle
+// the bundle path and the reasons the bundle may lack images, if any (the bundle
 // still ships the successful ones — one image failure must not abort a chart).
-func processChart(ctx context.Context, client resolver, pl runner, ref ChartRef) (path string, imgFailed int, err error) {
+func processChart(ctx context.Context, client resolver, pl runner, ref ChartRef) (path string, gaps []string, err error) {
 	pkg, version, err := resolve(ctx, client, ref)
 	if err != nil {
-		return "", 0, err
+		return "", nil, err
 	}
 	prep, err := pl.Prepare(ctx, pkg, version)
 	if err != nil {
-		return "", 0, err
+		return "", nil, err
 	}
 	// A temp work dir is not cleaned by pipeline.Bundle (only persistent ones
 	// are pruned); remove it here so a long batch does not leak temp dirs.
@@ -88,18 +89,24 @@ func processChart(ctx context.Context, client resolver, pl runner, ref ChartRef)
 
 	entries, failures, err := pl.Download(ctx, prep, imageRefs(prep.Images), nil, nil)
 	if err != nil {
-		return "", 0, err
+		return "", nil, err
 	}
 	// Download reports a cancelled pull as an image failure, not an error;
 	// do not turn an interrupted run into a PARTIAL bundle.
 	if err := ctx.Err(); err != nil {
-		return "", 0, fmt.Errorf("interrupted: %w", err)
+		return "", nil, fmt.Errorf("interrupted: %w", err)
 	}
 	path, err = pl.Bundle(prep, pkg, version, entries)
 	if err != nil {
-		return "", 0, err
+		return "", nil, err
 	}
-	return path, len(failures), nil
+	if len(failures) > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d image(s) failed", len(failures)))
+	}
+	if skipped := len(prep.SkippedDocuments); skipped > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d unreadable YAML document(s), images may be missing", skipped))
+	}
+	return path, gaps, nil
 }
 
 // resolve turns a ChartRef into a pullable Package and a concrete version. With

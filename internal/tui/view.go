@@ -217,6 +217,9 @@ func (m model) viewReview() string {
 	meta := m.styles.muted.Render(fmt.Sprintf("prefix %s · platform %s · out %s",
 		m.cfg.RegistryPrefix, m.cfg.Platform, m.cfg.OutputDir))
 	body := lipgloss.JoinVertical(lipgloss.Left, rows.String(), "", meta)
+	if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
+		body = lipgloss.JoinVertical(lipgloss.Left, m.styles.errorMsg.Render(skippedDocumentsWarning(skipped)), "", body)
+	}
 	// Chart-only chart: "download" is misleading with nothing to pull.
 	help := "space toggle · A all · N none · i invert · a add · d delete\ne save review · j/k move · pgup/pgdn · g/G · enter download\nctrl+t themes · esc back"
 	if len(m.reviewImages) == 0 {
@@ -401,6 +404,9 @@ func (m model) viewDone() string {
 	default:
 		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%d images", len(m.entries))))
 	}
+	if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
+		lines = append(lines, m.styles.errorMsg.Render(skippedDocumentsWarning(skipped)+" (listed in HOWTO.txt)"))
+	}
 	extract := bundleExtractCmd(m.bundlePath)
 	next := fmt.Sprintf("  %s && ./load.sh", extract)
 	if chartOnly {
@@ -426,6 +432,12 @@ func (m model) viewDone() string {
 		m.renderHelp("a add another chart · n new session · ctrl+t themes · q quit"),
 	)
 	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
+}
+
+// skippedDocumentsWarning tells the user that discovery could not read part of
+// the chart, so the image list may be incomplete.
+func skippedDocumentsWarning(count int) string {
+	return fmt.Sprintf("⚠ %d unreadable YAML document(s): images may be missing", count)
 }
 
 // bundleExtractCmd returns a tar extract command matching the bundle codec

@@ -35,6 +35,10 @@ type Prepared struct {
 	Values string
 	// Images is the auto-discovered set of image references.
 	Images []images.Image
+	// SkippedDocuments describes each YAML document that could not be read
+	// during discovery. Images it declares are unknown, so a bundle built from
+	// this chart is never reported as complete.
+	SkippedDocuments []string
 	// WorkDir is the directory holding intermediate artifacts.
 	WorkDir string
 	// TempWorkDir reports whether WorkDir was created as a temporary directory
@@ -147,19 +151,23 @@ func (p *Pipeline) Prepare(ctx context.Context, pkg artifacthub.Package, version
 		valueSources = append(valueSources, subValues...)
 	}
 	extracted, skipped := images.ExtractChart(manifests, valueSources...)
-	if skipped > 0 {
-		p.logger.Infof("warning: skipped %d unparsable YAML document(s); some images may be missing", skipped)
+	if len(skipped) > 0 {
+		p.logger.Infof("warning: skipped %d unreadable YAML document(s); some images may be missing", len(skipped))
+		for _, doc := range skipped {
+			p.logger.Infof("  skipped: %s", doc)
+		}
 	}
 	p.logger.Infof("discovered %d images", len(extracted))
 	for _, img := range extracted {
 		p.logger.Debugf("  image: %s", img.Ref)
 	}
 	prep = Prepared{
-		ChartPath:   pull.ChartPath,
-		Values:      values,
-		Images:      extracted,
-		WorkDir:     workDir,
-		TempWorkDir: tempDir,
+		ChartPath:        pull.ChartPath,
+		Values:           values,
+		Images:           extracted,
+		SkippedDocuments: skipped,
+		WorkDir:          workDir,
+		TempWorkDir:      tempDir,
 	}
 	return prep, nil
 }
@@ -392,16 +400,17 @@ func (p *Pipeline) Bundle(prepared Prepared, pkg artifacthub.Package, version st
 	p.logger.Infof("creating bundle for %s %s with %d images", pkg.Name, version, len(entries))
 	missing := missingImageRefs(prepared.Images, entries)
 	bundlePath, err := bundle.Create(bundle.Spec{
-		ChartName:      pkg.Name,
-		ChartVersion:   version,
-		ChartPath:      prepared.ChartPath,
-		Values:         prepared.Values,
-		Images:         entries,
-		OutputDir:      p.cfg.OutputDir,
-		Compression:    p.cfg.Compression,
-		Platform:       p.cfg.Platform,
-		RegistryPrefix: p.cfg.RegistryPrefix,
-		MissingImages:  missing,
+		ChartName:        pkg.Name,
+		ChartVersion:     version,
+		ChartPath:        prepared.ChartPath,
+		Values:           prepared.Values,
+		Images:           entries,
+		OutputDir:        p.cfg.OutputDir,
+		Compression:      p.cfg.Compression,
+		Platform:         p.cfg.Platform,
+		RegistryPrefix:   p.cfg.RegistryPrefix,
+		MissingImages:    missing,
+		SkippedDocuments: prepared.SkippedDocuments,
 	})
 	if err != nil {
 		return "", err
@@ -415,7 +424,7 @@ func (p *Pipeline) Bundle(prepared Prepared, pkg artifacthub.Package, version st
 	// caches left by prior runs) and the pulled chart archive. A partial bundle
 	// also keeps images/, so a -resume rerun only pulls what is still missing.
 	if prepared.WorkDir != "" && !prepared.TempWorkDir {
-		if len(entries) > 0 && len(missing) == 0 {
+		if len(entries) > 0 && len(missing) == 0 && len(prepared.SkippedDocuments) == 0 {
 			imagesDir := filepath.Join(prepared.WorkDir, "images")
 			if err := os.RemoveAll(imagesDir); err != nil {
 				p.logger.Debugf("failed to clean up images directory: %v", err)

@@ -99,6 +99,9 @@ type Spec struct {
 	Platform       string
 	RegistryPrefix string
 	MissingImages  []string
+	// SkippedDocuments describes chart YAML documents that could not be read
+	// during discovery, whose images are therefore unknown.
+	SkippedDocuments []string
 }
 
 // Create writes the bundle archive and returns its path. The archive contains:
