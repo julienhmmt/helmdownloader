@@ -3,9 +3,7 @@
 package images
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -30,36 +28,18 @@ func Extract(sources ...string) []Image {
 	return found
 }
 
-// ExtractChecked is Extract that also returns how many YAML documents could not
-// be decoded and were skipped, so callers can surface possible image loss.
-// shortcut: a syntax error ends the rest of its source (yaml.v3 cannot resync),
-// so later documents in that source are not recovered; upgrade if that changes.
-func ExtractChecked(sources ...string) ([]Image, int) {
+// ExtractChecked is Extract that also describes every YAML document that could
+// not be read and was skipped, so callers can surface possible image loss. An
+// unreadable document never hides the images of the documents around it.
+func ExtractChecked(sources ...string) ([]Image, []string) {
 	seen := map[string]struct{}{}
-	skipped := 0
+	var skipped []string
 	for _, source := range sources {
-		decoder := yaml.NewDecoder(strings.NewReader(source))
-		for {
-			// Decode into a Node first: this skips yaml.v3's duplicate-key
-			// check, which would otherwise abort the stream and silently drop
-			// every later document's images.
-			var node yaml.Node
-			err := decoder.Decode(&node)
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				skipped++
-				break // syntax error: the parser cannot resync
-			}
-			dropDuplicateKeys(&node)
-			var doc any
-			if err := node.Decode(&doc); err != nil {
-				skipped++
-				continue // skip only this document
-			}
+		docs, unreadable := decodeDocuments(source)
+		for _, doc := range docs {
 			collectImages(doc, seen)
 		}
+		skipped = append(skipped, unreadable...)
 	}
 	refs := make([]string, 0, len(seen))
 	for ref := range seen {

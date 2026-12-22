@@ -33,6 +33,7 @@ type fakeRunner struct {
 	preparedVersions []string
 	failPrepare      map[string]error
 	imageFailures    map[string]int
+	skippedDocs      map[string][]string
 	bundledVersions  []string
 	onDownload       func()
 }
@@ -42,7 +43,7 @@ func (f *fakeRunner) Prepare(_ context.Context, pkg artifacthub.Package, version
 		return pipeline.Prepared{}, err
 	}
 	f.preparedVersions = append(f.preparedVersions, pkg.Name+"@"+version)
-	return pipeline.Prepared{ChartPath: pkg.Name, Images: []images.Image{{Ref: "img:1", Selected: true}, {Ref: "img:2", Selected: true}, {Ref: "img:3", Selected: true}}}, nil
+	return pipeline.Prepared{ChartPath: pkg.Name, SkippedDocuments: f.skippedDocs[pkg.Name], Images: []images.Image{{Ref: "img:1", Selected: true}, {Ref: "img:2", Selected: true}, {Ref: "img:3", Selected: true}}}, nil
 }
 
 func (f *fakeRunner) Download(_ context.Context, prepared pipeline.Prepared, refs []string, _ pipeline.ProgressFunc, _ pipeline.ByteProgressFunc) ([]bundle.ImageEntry, []pipeline.ImageFailure, error) {
@@ -133,6 +134,30 @@ func TestRun_ImageCompleteness(t *testing.T) {
 				t.Errorf("must bundle partial results and continue in order: %v", runner.bundledVersions)
 			}
 		})
+	}
+}
+
+// TestRun_UnreadableDocuments: a chart whose YAML could not be fully read must
+// not be reported ok, even when every discovered image was downloaded.
+func TestRun_UnreadableDocuments(t *testing.T) {
+	res := fakeResolver{pkgs: map[string]artifacthub.Package{"a": {Name: "a", Version: "1"}, "b": {Name: "b", Version: "1"}}}
+	runner := &fakeRunner{
+		skippedDocs:   map[string][]string{"a": {"a/templates/x.yaml: yaml: bad"}, "b": {"b/templates/x.yaml: yaml: bad"}},
+		imageFailures: map[string]int{"b": 1},
+	}
+	var out bytes.Buffer
+	err := run3(t, res, runner, []ChartRef{{Repo: "r", Name: "a"}, {Repo: "r", Name: "b"}}, &out)
+	if err == nil {
+		t.Fatal("expected non-nil error for incomplete charts")
+	}
+	for _, want := range []string{
+		"PARTIAL (1 unreadable YAML document(s), images may be missing) -> archives/a-1.tar.gz",
+		"PARTIAL (1 image(s) failed, 1 unreadable YAML document(s), images may be missing) -> archives/b-1.tar.gz",
+		"0/2 chart(s) succeeded",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q\n---\n%s", want, out.String())
+		}
 	}
 }
 

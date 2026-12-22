@@ -18,16 +18,17 @@ const tool = "helmdownloader"
 // a provenance stub — not a full SPDX/CycloneDX SBOM — but it is enough to audit
 // or diff a bundle on the airgapped side.
 type provenance struct {
-	Tool           string            `json:"tool"`
-	ToolVersion    string            `json:"toolVersion,omitempty"`
-	CreatedAt      string            `json:"createdAt"`
-	Chart          provenanceChart   `json:"chart"`
-	Compression    string            `json:"compression"`
-	Images         []provenanceImage `json:"images"`
-	Status         string            `json:"status"`
-	Platform       string            `json:"platform,omitempty"`
-	RegistryPrefix string            `json:"registryPrefix,omitempty"`
-	MissingImages  []string          `json:"missingImages,omitempty"`
+	Tool             string            `json:"tool"`
+	ToolVersion      string            `json:"toolVersion,omitempty"`
+	CreatedAt        string            `json:"createdAt"`
+	Chart            provenanceChart   `json:"chart"`
+	Compression      string            `json:"compression"`
+	Images           []provenanceImage `json:"images"`
+	Status           string            `json:"status"`
+	Platform         string            `json:"platform,omitempty"`
+	RegistryPrefix   string            `json:"registryPrefix,omitempty"`
+	MissingImages    []string          `json:"missingImages,omitempty"`
+	SkippedDocuments []string          `json:"skippedDocuments,omitempty"`
 }
 
 type provenanceChart struct {
@@ -47,15 +48,16 @@ type provenanceImage struct {
 // timestamp so callers (and tests) can control it.
 func buildProvenance(spec Spec, chartArchive, compression string, now time.Time) ([]byte, error) {
 	p := provenance{
-		Tool:           tool,
-		ToolVersion:    version.Version,
-		CreatedAt:      now.UTC().Format(time.RFC3339),
-		Chart:          provenanceChart{Name: spec.ChartName, Version: spec.ChartVersion, Archive: chartArchive},
-		Compression:    compression,
-		Status:         bundleStatus(spec),
-		Platform:       spec.Platform,
-		RegistryPrefix: spec.RegistryPrefix,
-		MissingImages:  spec.MissingImages,
+		Tool:             tool,
+		ToolVersion:      version.Version,
+		CreatedAt:        now.UTC().Format(time.RFC3339),
+		Chart:            provenanceChart{Name: spec.ChartName, Version: spec.ChartVersion, Archive: chartArchive},
+		Compression:      compression,
+		Status:           bundleStatus(spec),
+		Platform:         spec.Platform,
+		RegistryPrefix:   spec.RegistryPrefix,
+		MissingImages:    spec.MissingImages,
+		SkippedDocuments: spec.SkippedDocuments,
 	}
 	for _, img := range spec.Images {
 		p.Images = append(p.Images, provenanceImage{
@@ -69,7 +71,7 @@ func buildProvenance(spec Spec, chartArchive, compression string, now time.Time)
 }
 
 func bundleStatus(spec Spec) string {
-	if len(spec.MissingImages) > 0 {
+	if len(spec.MissingImages) > 0 || len(spec.SkippedDocuments) > 0 {
 		return "partial"
 	}
 	return "complete"
@@ -85,7 +87,13 @@ func buildHandoff(spec Spec, archive, chartArchive string) string {
 			fmt.Fprintf(&text, "  %s\n", ref)
 		}
 	}
-	text.WriteString("\nIntegrity verification checks bundled bytes, not image completeness.\nComplete means all selected/requested images were included; discovery is best-effort.\nAn empty registry prefix keeps the original image references.\n")
+	if len(spec.SkippedDocuments) > 0 {
+		text.WriteString("\nWARNING: some chart YAML documents could not be read. Images they declare may be missing:\n")
+		for _, doc := range spec.SkippedDocuments {
+			fmt.Fprintf(&text, "  %s\n", doc)
+		}
+	}
+	text.WriteString("\nIntegrity verification checks bundled bytes, not image completeness.\nComplete means all selected/requested images were included and every chart document was readable; discovery is best-effort.\nAn empty registry prefix keeps the original image references.\n")
 	text.WriteString(handoffExtractCommands(spec, archive))
 	if len(spec.Images) > 0 {
 		text.WriteString("\nFrom the extracted directory, authenticate to the target registry, then:\n  DRY_RUN=1 ./load.sh\n  ./load.sh\n  ENGINE=podman ./load.sh\nUse Docker or Podman, not both; load.sh checks sha256sums.txt before load/push.\nSet chart image references to the destinations in images.txt before deploying.\n")

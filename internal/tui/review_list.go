@@ -11,6 +11,9 @@ const reviewChrome = 12
 // fit in the review body for the current terminal height.
 func (m model) reviewViewport() (start, visible int) {
 	visible = m.height - reviewChrome
+	if len(m.prepared.SkippedDocuments) > 0 {
+		visible -= 2 // unreadable-documents warning and its spacer
+	}
 	if visible < 5 {
 		visible = 5
 	}

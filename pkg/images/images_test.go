@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/julienhmmt/helmdownloader/pkg/images"
 )
@@ -336,28 +337,59 @@ func TestExtractChecked_CountsSkippedDocs(t *testing.T) {
 		name        string
 		source      string
 		wantRefs    []string
-		wantSkipped int
+		wantSkipped []string // one fragment per skipped document
 	}{
 		{
-			name:        "clean stream skips nothing",
-			source:      "spec:\n  image: one:1\n---\nspec:\n  image: two:2\n",
-			wantRefs:    []string{"one:1", "two:2"},
-			wantSkipped: 0,
+			name:     "clean stream skips nothing",
+			source:   "spec:\n  image: one:1\n---\nspec:\n  image: two:2\n",
+			wantRefs: []string{"one:1", "two:2"},
 		},
 		{
-			// yaml.v3 cannot resume after a syntax error, so doc 3 is lost
-			// and counted as skipped together with the broken doc 2.
-			name:        "syntax error in doc 2 keeps doc 1 and reports the skip",
+			name:        "syntax error in doc 2 loses only doc 2",
 			source:      "spec:\n  image: one:1\n---\nspec: [\n---\nspec:\n  image: three:3\n",
-			wantRefs:    []string{"one:1"},
-			wantSkipped: 1,
+			wantRefs:    []string{"one:1", "three:3"},
+			wantSkipped: []string{"document 2: yaml: "},
+		},
+		{
+			name:        "every broken document is reported by its template",
+			source:      "---\n# Source: app/templates/a.yaml\nx: [\n---\n# Source: app/templates/b.yaml\nimage: b:2\n---\n# Source: app/templates/c.yaml\nx: \"open\n--- # last\nimage: d:4\n",
+			wantRefs:    []string{"b:2", "d:4"},
+			wantSkipped: []string{"app/templates/a.yaml: yaml: ", "app/templates/c.yaml: yaml: "},
+		},
+		{
+			// helm template accepts this one: it only parses up to "...".
+			name:        "garbage after a document end marker",
+			source:      "# Source: app/templates/a.yaml\nimage: a:1\n...\nx: [\n---\nimage: b:2\n",
+			wantRefs:    []string{"a:1", "b:2"},
+			wantSkipped: []string{"app/templates/a.yaml: yaml: "},
+		},
+		{
+			name:        "document that parses but cannot be converted",
+			source:      "image: a:1\n---\n# Source: app/templates/b.yaml\nx:\n  <<: 3\n---\nimage: c:3\n",
+			wantRefs:    []string{"a:1", "c:3"},
+			wantSkipped: []string{"app/templates/b.yaml: yaml: "},
+		},
+		{
+			name:        "CRLF line endings",
+			source:      "image: a:1\r\n---\r\nx: [\r\n---\r\nimage: c:3\r\n",
+			wantRefs:    []string{"a:1", "c:3"},
+			wantSkipped: []string{"document 2: yaml: "},
+		},
+		{
+			name:        "dashes inside a block scalar do not split",
+			source:      "data: |\n  ---\n  image: no:1\nimage: a:1\n---\nx: [\n",
+			wantRefs:    []string{"a:1"},
+			wantSkipped: []string{"document 2: yaml: "},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, skipped := images.ExtractChecked(tt.source)
 			assert.Equal(t, tt.wantRefs, refsOf(got))
-			assert.Equal(t, tt.wantSkipped, skipped)
+			require.Len(t, skipped, len(tt.wantSkipped))
+			for i, want := range tt.wantSkipped {
+				assert.Contains(t, skipped[i], want)
+			}
 		})
 	}
 }

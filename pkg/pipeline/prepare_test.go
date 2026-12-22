@@ -1,8 +1,11 @@
 package pipeline
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,4 +200,62 @@ func TestPrepare_UsesConfiguredTempDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(prep.WorkDir, tempBase), "work dir should be under configured temp dir")
 	assert.True(t, prep.TempWorkDir)
+}
+
+// TestPrepareAndBundle_UnreadableDocument follows a broken document from the
+// rendered manifests to the archive: later images are kept, and the bundle is
+// not recorded as complete.
+func TestPrepareAndBundle_UnreadableDocument(t *testing.T) {
+	h := &fakeHelm{
+		templateOut: "---\n# Source: app/templates/a.yaml\nimage: a:1\n" +
+			"---\n# Source: app/templates/b.yaml\nspec: [\n" +
+			"---\n# Source: app/templates/c.yaml\nimage: c:3\n",
+	}
+	cfg := config.Default()
+	cfg.WorkDir = t.TempDir()
+	cfg.OutputDir = t.TempDir()
+	cfg.MinFreeDiskMB = 0
+	pl := newForTest(cfg, log.Discard(), h, &fakeSaver{})
+
+	prep, err := pl.Prepare(context.Background(), testPkg(), "1.0.0")
+	require.NoError(t, err)
+	require.Len(t, prep.SkippedDocuments, 1)
+	assert.Contains(t, prep.SkippedDocuments[0], "app/templates/b.yaml")
+
+	refs := make([]string, len(prep.Images))
+	for i, img := range prep.Images {
+		refs[i] = img.Ref
+	}
+	assert.Equal(t, []string{"a:1", "c:3"}, refs)
+
+	entries, failures, err := pl.Download(context.Background(), prep, refs, nil, nil)
+	require.NoError(t, err)
+	require.Empty(t, failures)
+	path, err := pl.Bundle(prep, testPkg(), "1.0.0", entries)
+	require.NoError(t, err)
+	assert.DirExists(t, filepath.Join(cfg.WorkDir, "images"), "partial bundle keeps tarballs for -resume")
+
+	manifest := readBundleFile(t, path, "manifest.json")
+	assert.Contains(t, manifest, `"status": "partial"`)
+	assert.Contains(t, manifest, "app/templates/b.yaml")
+}
+
+// readBundleFile returns the contents of one file inside a gzip bundle.
+func readBundleFile(t *testing.T, path, name string) string {
+	t.Helper()
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	gz, err := gzip.NewReader(file)
+	require.NoError(t, err)
+	archive := tar.NewReader(gz)
+	for {
+		header, err := archive.Next()
+		require.NoError(t, err, "%s not found in bundle", name)
+		if header.Name == name {
+			data, err := io.ReadAll(archive)
+			require.NoError(t, err)
+			return string(data)
+		}
+	}
 }

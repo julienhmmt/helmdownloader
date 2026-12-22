@@ -51,6 +51,7 @@ type sessionBundle struct {
 	path     string
 	included int
 	missing  int
+	skipped  int // unreadable YAML documents, whose images are unknown
 }
 
 // model is the root Bubble Tea model holding all UI and domain state.

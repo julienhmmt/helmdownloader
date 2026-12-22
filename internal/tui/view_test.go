@@ -375,3 +375,25 @@ func TestViewDownloading_ShowsChartContext(t *testing.T) {
 	assert.Contains(t, out, "argo-cd")
 	assert.Contains(t, out, "5.51.6")
 }
+
+func TestView_WarnsAboutUnreadableDocuments(t *testing.T) {
+	const warning = "1 unreadable YAML document(s): images may be missing"
+	for _, screen := range []state{stateReview, stateDone} {
+		m := newTestModel()
+		m.state = screen
+		m.bundlePath = "a.tar.gz"
+		assert.NotContains(t, m.render(), warning)
+		m.prepared.SkippedDocuments = []string{"app/templates/x.yaml: yaml: bad"}
+		assert.Contains(t, m.render(), warning)
+		m.cancel()
+	}
+}
+
+func TestDoneMsg_RecordsUnreadableDocuments(t *testing.T) {
+	m := newTestModel()
+	defer m.cancel()
+	m.state = stateBundling
+	m.prepared.SkippedDocuments = []string{"app/templates/x.yaml: yaml: bad"}
+	got, _ := m.Update(doneMsg{bundlePath: "a.tar.gz"})
+	assert.Equal(t, []sessionBundle{{path: "a.tar.gz", skipped: 1}}, got.(model).sessionBundles)
+}

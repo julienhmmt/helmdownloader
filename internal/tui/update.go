@@ -154,6 +154,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			path:     typed.bundlePath,
 			included: len(m.entries),
 			missing:  max(len(m.failures), m.countSelected()-len(m.entries)),
+			skipped:  len(m.prepared.SkippedDocuments),
 		})
 		m.state = stateDone
 		m.errStep = ""

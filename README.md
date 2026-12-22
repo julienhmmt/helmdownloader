@@ -312,8 +312,10 @@ Output is one line per chart plus a final summary:
 A single chart failure is reported (`FAILED: <reason>`) and the batch continues;
 if any of a chart's images fail, the bundle still ships the images that
 succeeded and the line reports `PARTIAL` with the failed count and bundle path.
+A chart with a YAML document that cannot be read is also `PARTIAL`, because the
+images of that document are unknown.
 The final success count includes only complete charts. Exit code is 0 only when
-every chart and every requested image succeeded, non-zero otherwise, so CI
+every chart is complete, non-zero otherwise, so CI
 rejects incomplete deliveries without losing partial bundles or skipping later charts. See
 [`charts.example.yaml`](./charts.example.yaml) for a starting point.
 
@@ -339,7 +341,7 @@ The `images.txt` manifest maps original references to their retagged counterpart
 
 Every bundle includes a checksummed `HOWTO.txt` with chart/version, platform, registry prefix, codec-matched verification/extraction commands, and Docker/Podman loading guidance. Chart-only bundles omit image-loading instructions. Custom values and `-set` overrides used for discovery are **not bundled** as deployment values; supply those separately and set chart image references to the destinations in `images.txt` before installation.
 
-`manifest.json` records `status` (`complete` or `partial`) and, for partial bundles, `missingImages` containing selected/requested references not included in the archive. `HOWTO.txt` prominently lists those missing references. Completeness is relative to the reviewed selection (or every discovered image in batch), not a guarantee that best-effort discovery found every possible image. `verify` checks integrity, not completeness: an intact partial bundle still verifies successfully.
+`manifest.json` records `status` (`complete` or `partial`) and, for partial bundles, `missingImages` containing selected/requested references not included in the archive. A bundle is also `partial` when a chart YAML document could not be read; `skippedDocuments` then lists each one with its template path and error. `HOWTO.txt` prominently lists both. Completeness is relative to the reviewed selection (or every discovered image in batch), not a guarantee that best-effort discovery found every possible image. `verify` checks integrity, not completeness: an intact partial bundle still verifies successfully.
 
 An SPDX 2.3 JSON SBOM (`sbom.spdx.json`) lists the chart and every image with its pinned manifest digest, for ingestion into standard SBOM tooling on the airgapped side.
 
@@ -407,6 +409,7 @@ This means:
 - ✅ Sidecar images are found
 - ✅ Subchart images are found — every bundled `charts/*/values.yaml` is scanned, catching split-form images for components disabled by default
 - ⚠️ Images behind conditional logic (e.g. `{{- if .Values.monitoring.enabled }}`) may be missed if the condition is false with default values
+- ⚠️ A YAML document with a syntax error is skipped, and only that one: the other documents are still scanned. The Review and Done screens, `batch` and the bundle status all report it
 
 To surface conditional images at render time, pass extra values with `-values myvalues.yaml` or `-set monitoring.enabled=true` (both repeatable). These only widen discovery; the bundle still ships the chart's default `values.yaml`.
 

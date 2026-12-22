@@ -49,7 +49,7 @@ func writeExitSummary(output io.Writer, bundles []sessionBundle) error {
 
 func (recorded sessionBundle) exitSummary() string {
 	var status = "COMPLETE"
-	if recorded.missing > 0 {
+	if recorded.missing > 0 || recorded.skipped > 0 {
 		status = "PARTIAL"
 	}
 	var next = bundleExtractCmd(recorded.path)
@@ -63,6 +63,10 @@ func (recorded sessionBundle) exitSummary() string {
 	if size != "" {
 		size = " (" + size + ")"
 	}
-	return fmt.Sprintf("%s: %s%s\n  Images: %d included, %d missing\n  helmdownloader verify %s\n  %s\n",
-		status, shellArg(recorded.path), size, recorded.included, recorded.missing, shellArg(recorded.path), next)
+	var warning = ""
+	if recorded.skipped > 0 {
+		warning = "  " + skippedDocumentsWarning(recorded.skipped) + "\n"
+	}
+	return fmt.Sprintf("%s: %s%s\n  Images: %d included, %d missing\n%s  helmdownloader verify %s\n  %s\n",
+		status, shellArg(recorded.path), size, recorded.included, recorded.missing, warning, shellArg(recorded.path), next)
 }

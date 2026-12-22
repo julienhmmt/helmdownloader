@@ -99,3 +99,18 @@ func TestBuildProvenance(t *testing.T) {
 	// A missing digest is omitted from the JSON.
 	assert.Empty(t, got.Images[1].Digest)
 }
+
+func TestSkippedDocuments_MarkBundlePartial(t *testing.T) {
+	spec := Spec{ChartName: "app", ChartVersion: "1.0", Images: make([]ImageEntry, 1), SkippedDocuments: []string{"app/templates/x.yaml: yaml: bad"}}
+	text := buildHandoff(spec, "app-bundle.tar.gz", "chart.tgz")
+	assert.Contains(t, text, "Status: PARTIAL")
+	assert.Contains(t, text, "app/templates/x.yaml: yaml: bad")
+
+	data, err := buildProvenance(spec, "chart.tgz", "gz", time.Now())
+	require.NoError(t, err)
+	var manifest provenance
+	require.NoError(t, json.Unmarshal(data, &manifest))
+	assert.Equal(t, "partial", manifest.Status)
+	assert.Equal(t, spec.SkippedDocuments, manifest.SkippedDocuments)
+	assert.Empty(t, manifest.MissingImages)
+}
