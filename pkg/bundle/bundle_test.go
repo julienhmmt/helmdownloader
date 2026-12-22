@@ -91,7 +91,7 @@ func TestCreate_WritesAllEntries(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(out, "argo-cd-1.0.0-bundle.tar.gz"), path)
+	assert.Equal(t, filepath.Join(out, "argo-cd-1.0.0-bundle.tar.zst"), path)
 
 	contents, modes := readArchive(t, path)
 	assert.Equal(t, "chart-bytes", contents["argo-cd-1.0.0.tgz"])

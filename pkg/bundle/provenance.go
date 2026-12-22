@@ -113,9 +113,9 @@ func handoffInstallCommands(spec Spec, chartArchive string) string {
 
 func handoffExtractCommands(spec Spec, archive string) string {
 	var directory = safeBundleName(spec.ChartName) + "-" + safeBundleName(spec.ChartVersion) + "-bundle"
-	var extract = "tar -xzf"
-	if spec.Compression == "zstd" || spec.Compression == "zst" {
-		extract = "tar --zstd -xf"
+	var extract = "tar --zstd -xf"
+	if spec.Compression == "gzip" || spec.Compression == "gz" {
+		extract = "tar -xzf"
 	}
 	return fmt.Sprintf("\nBefore extraction, from the archive directory:\n  helmdownloader verify %s\n  mkdir -p %s\n  %s %s -C %s\n  cd %s\nAfter extraction, inspect HOWTO.txt and manifest.json for missing images.\n",
 		shellQuote(archive), shellQuote(directory), extract, shellQuote(archive), shellQuote(directory), shellQuote(directory))
