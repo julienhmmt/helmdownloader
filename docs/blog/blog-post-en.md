@@ -11,7 +11,7 @@ If you have ever had to deploy Kubernetes onto a platform with no Internet acces
 
 And the worst part with Helm isn't the chart itself. It's tracking down **every** container image it pulls in. Any serious chart hides a dozen of them: the main container, the sidecars, the initContainers, the metrics exporter, the admission webhook… Miss one, and your deployment is stuck in `ImagePullBackOff` at the worst possible moment.
 
-HelmDownloader (**v0.6.1**) solves exactly that problem.
+HelmDownloader (**v0.7.0**) solves exactly that problem.
 
 ## The starting point: a collection of bash scripts
 
@@ -43,7 +43,7 @@ The payoff is clear:
 - **Private registries.** `-registry-auth` uses the default Docker keychain (`docker login` / `podman login`, or `$DOCKER_CONFIG`).
 - **Smaller archives.** Pick `gzip` (`.tar.gz`) or `zstd` (`.tar.zst`) compression. A disk-space preflight and a hardened `-resume` flag (reuse tarballs only when content-hash and registry digest sidecars match) make big batches safe to retry.
 - **Themes.** Six palettes (`auto`, `light`, `dark`, `high-contrast`, `ocean`, `matrix`) via `-theme` or live with `Ctrl+T`.
-- **Shippable.** A static Go binary (v0.6.1), compiled for Linux, macOS and Windows, on amd64 and arm64. Drop it in, run it. `helmdownloader version` prints the embedded release tag.
+- **Shippable.** A static Go binary (v0.7.0), compiled for Linux, macOS and Windows, on amd64 and arm64. Drop it in, run it. `helmdownloader version` prints the embedded release tag.
 - **No Docker daemon.** No need to have `docker` nor `podman` on your connected machine for pulling — *HelmDownloader* uses an internal Go library (a container engine is only needed later, on the airgapped side, when running `load.sh`).
 - **Hermetic pulls.** Each `helm pull` runs against a private repository config and cache scoped to the work dir, so the tool ignores your global helm repos entirely. A stale or removed local repo can't break a pull with `Error: no cached repo found. (try 'helm repo update')` — no `helm repo update` needed first.
 
@@ -119,7 +119,7 @@ helmdownloader -set monitoring.enabled=true -values ./extra-values.yaml
 
 ### Step 4 — Download and bundle
 
-`Enter` kicks off the pipeline. Images download in parallel with per-image progress, get retagged to the registry if specified, and the archive `argo-cd-<version>-bundle.tar.gz` (or `.tar.zst` with `-compression zstd`) lands in `./archives`. Partial successes are kept if you cancel mid-run with Esc.
+`Enter` kicks off the pipeline. Images download in parallel with per-image progress, get retagged to the registry if specified, and the archive `argo-cd-<version>-bundle.tar.zst` (or `.tar.gz` with `-compression gzip`) lands in `./archives`. Partial successes are kept if you cancel mid-run with Esc.
 
 ### Step 5 — On the other side of the airgap
 
@@ -127,9 +127,9 @@ Transfer the bundle to the disconnected platform, then:
 
 ```bash
 # optional offline check before extract/load
-helmdownloader verify argo-cd-1.0.0-bundle.tar.gz
+helmdownloader verify argo-cd-1.0.0-bundle.tar.zst
 
-tar xzf argo-cd-1.0.0-bundle.tar.gz
+tar --zstd -xf argo-cd-1.0.0-bundle.tar.zst
 ./load.sh                 # verifies checksums, then loads + pushes (docker by default)
 ENGINE=podman ./load.sh   # or use podman
 DRY_RUN=1 ./load.sh       # print load/push commands without running them
@@ -140,7 +140,7 @@ The script verifies `sha256sums.txt`, reloads each image, and pushes it to your 
 When you upgrade a chart later, compare two bundles to see exactly what to re-mirror:
 
 ```bash
-helmdownloader diff argo-cd-1.8.0-bundle.tar.gz argo-cd-1.9.0-bundle.tar.gz
+helmdownloader diff argo-cd-1.8.0-bundle.tar.zst argo-cd-1.9.0-bundle.tar.zst
 ```
 
 ## Persistent configuration
@@ -160,7 +160,7 @@ platform: "linux/amd64"
 output_dir: "archives"
 concurrency: 4
 retries: 2
-compression: "gzip"          # or zstd for smaller archives
+compression: "zstd"              # zstd (.tar.zst) or gzip (.tar.gz)
 min_free_disk_mb: 500        # disk preflight; 0 disables
 https_proxy: "http://proxy.domain.local:3128"
 theme: "auto"                # auto | light | dark | high-contrast | ocean | matrix
@@ -177,7 +177,7 @@ output_dir: "archives"
 work_dir: ""                    # fixed path enables -resume; empty = temp dir
 concurrency: 4
 retries: 2
-compression: "gzip"              # gzip (.tar.gz) or zstd (.tar.zst)
+compression: "zstd"              # zstd (.tar.zst) or gzip (.tar.gz)
 min_free_disk_mb: 500
 resume: false                    # reuse tarballs when content-hash + digest sidecars match
 https_proxy: "http://proxy.domain.local:3128"
@@ -247,8 +247,8 @@ helmdownloader \
 
 ```bash
 helmdownloader version                              # binary identity (tag or dev)
-helmdownloader verify argo-cd-1.0.0-bundle.tar.gz   # offline integrity check
-helmdownloader diff old-bundle.tar.gz new-bundle.tar.gz
+helmdownloader verify argo-cd-1.0.0-bundle.tar.zst   # offline integrity check
+helmdownloader diff old-bundle.tar.zst new-bundle.tar.zst
 helmdownloader batch charts.yaml                    # headless, many charts
 ```
 

@@ -204,6 +204,12 @@ func TestRetag(t *testing.T) {
 		want   string
 	}{
 		{
+			name:   "source registry port becomes a path component",
+			ref:    "localhost:5000/app/api:v1",
+			prefix: "rgy01.domain.local:8443",
+			want:   "rgy01.domain.local:8443/localhost-5000/app/api:v1",
+		},
+		{
 			name:   "fully qualified registry",
 			ref:    "quay.io/argoproj/argocd:v3.2.6",
 			prefix: "rgy01.domain.local",
