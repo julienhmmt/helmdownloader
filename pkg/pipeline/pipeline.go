@@ -140,13 +140,13 @@ func (p *Pipeline) Prepare(ctx context.Context, pkg artifacthub.Package, version
 	// subchart values.yaml. Values often declare images for components disabled
 	// in the default render (using the split registry/repository/tag form),
 	// which the manifests alone would miss; subcharts hide them one level deeper.
-	sources := []string{manifests, values}
+	valueSources := []string{values}
 	if subValues, err := p.helm.SubchartValues(pull.ChartPath); err != nil {
 		p.logger.Debugf("could not scan subchart values: %v", err)
 	} else {
-		sources = append(sources, subValues...)
+		valueSources = append(valueSources, subValues...)
 	}
-	extracted, skipped := images.ExtractChecked(sources...)
+	extracted, skipped := images.ExtractChart(manifests, valueSources...)
 	if skipped > 0 {
 		p.logger.Infof("warning: skipped %d unparsable YAML document(s); some images may be missing", skipped)
 	}

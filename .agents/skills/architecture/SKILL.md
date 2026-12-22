@@ -47,6 +47,8 @@ owns orchestration.
    - top-level `values.yaml`
    - every subchart `charts/*/values.yaml` (`helm.SubchartValues`)
    - split form `registry` / `repository` / `tag` / `digest` under `image` keys
+   - untagged refs found only in values are dropped when the render pins the same
+     repository (`images.ExtractChart`)
    - user can add more on Review (`a` key) or via `-import-images`
 3. **Digests are pinned**: `registry.Save` returns resolved manifest digest →
    `images.txt`, `manifest.json`, and `.digest` sidecar (for `-resume`).
