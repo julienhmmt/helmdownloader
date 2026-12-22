@@ -2,23 +2,21 @@ package tui
 
 import "charm.land/lipgloss/v2"
 
-// reviewChrome is the approximate number of terminal rows consumed by the
-// review frame (title, subtitle, meta, help, border padding) that are not
-// available for image rows.
-const reviewChrome = 12
-
 // reviewViewport returns the first visible index and number of image rows that
 // fit in the review body for the current terminal height.
 func (m model) reviewViewport() (start, visible int) {
-	visible = m.height - reviewChrome
-	if len(m.prepared.SkippedDocuments) > 0 {
-		visible -= 2 // unreadable-documents warning and its spacer
-	}
-	if visible < 5 {
-		visible = 5
-	}
 	if m.width == 0 || m.height == 0 {
 		visible = 20 // tests / pre-WindowSizeMsg
+	} else {
+		title, subtitle, help := m.reviewTitle()
+		visible = m.bodyHeight(title, subtitle, help) - 2 // ↑/↓ markers
+		if !m.compact() {
+			visible -= 2 // destination line and its spacer
+		}
+		if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
+			visible -= lipgloss.Height(m.styles.errorMsg.Width(m.contentWidth()).Render(skippedDocumentsWarning(skipped)))
+		}
+		visible = max(1, visible)
 	}
 	n := len(m.reviewImages)
 	if n == 0 {
@@ -64,14 +62,9 @@ func (m *model) ensureReviewCursorVisible() {
 }
 
 // reviewFrameInnerWidth returns the content width inside the review frame
-// (panel width minus horizontal padding).
+// (panel width minus border and horizontal padding).
 func (m model) reviewFrameInnerWidth() int {
-	inner := maxFrameWidth
-	if m.width > 0 {
-		inner = max(0, min(maxFrameWidth, m.width-4))
-	}
-	// frame style pads 1,2 → horizontal padding of 4.
-	return max(10, inner-4)
+	return m.contentWidth()
 }
 
 // reviewRowWidth is the full width of a review checklist row (for full-line hover).

@@ -1,16 +1,22 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/julienhmmt/helmdownloader/pkg/config"
 	"github.com/julienhmmt/helmdownloader/pkg/images"
+	"github.com/julienhmmt/helmdownloader/pkg/pipeline"
 )
 
 // View renders the current screen, declaring the alt screen via the v2 tea.View.
@@ -33,11 +39,11 @@ func (m model) render() string {
 	case stateSearching, statePreparing:
 		return m.viewBusy()
 	case stateResults:
-		return m.viewList(m.results.View())
+		return m.viewResults()
 	case stateFilterInput:
 		return m.viewFilterInput()
 	case stateVersions:
-		return m.viewList(m.versions.View())
+		return m.viewVersions()
 	case stateReview:
 		return m.viewReview()
 	case stateAddImage:
@@ -62,79 +68,92 @@ func (m model) render() string {
 
 // viewSearch renders the search prompt.
 func (m model) viewSearch() string {
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		m.styles.primary.Render("Search ArtifactHub for a Helm chart:"),
-		"",
-		m.search.View(),
-	)
-	return m.screen("HelmDownloader", "airgap chart bundler", body, "enter search · ctrl+t themes · esc quit")
+	return m.screen("Search ArtifactHub for a Helm chart:", "The chart and its images are bundled for airgapped use", m.search.View(), "enter search · ctrl+t themes · esc quit")
 }
 
 // viewBusy renders a centered spinner with a contextual label and cancel help.
 func (m model) viewBusy() string {
-	label := "Searching ArtifactHub…"
-	if m.state == statePreparing {
+	label := fmt.Sprintf("Searching ArtifactHub for %q…", m.search.Value())
+	switch {
+	case m.state == statePreparing:
 		label = fmt.Sprintf("Pulling and rendering %s %s…", m.selectedPkg.Name, m.selectedVersion)
+	case m.errStep == "versions":
+		label = fmt.Sprintf("Fetching versions of %s…", m.selectedPkg.Name)
 	}
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		fmt.Sprintf("%s %s", m.spinner.View(), m.styles.primary.Render(label)),
-		"",
-		m.renderHelp("esc cancel · ctrl+t themes · ctrl+c quit"),
-	)
-	return m.frame(body)
+	return m.screen("", "", m.spinnerLine(label), "esc cancel · ctrl+c quit")
 }
 
-// viewList renders a bubbles list with a styled footer. List screens are left
-// unframed: the widget manages its own sizing and a border would fight it.
-// On the results screen, a sort/filter status line is shown above the footer.
-// Soft m.status feedback is rendered between body and help when set.
-func (m model) viewList(body string) string {
-	lines := []string{body}
-	if m.state == stateResults {
-		lines = append(lines, "", m.sortFilterStatus())
-	}
-	if m.status != "" {
-		lines = append(lines, "", m.statusStyle().Render(m.status))
-	}
-	lines = append(lines, m.renderHelp(m.listHelp()))
-	return strings.Join(lines, "\n")
+func (m model) spinnerLine(label string) string {
+	return fmt.Sprintf("%s %s", m.spinner.View(), m.styles.primary.Render(label))
 }
 
-// listHelp returns the footer help text for the active list screen. Results
-// uses two lines so the sort/filter controls are grouped separately from the
-// navigation controls, keeping the footer readable on narrow terminals.
-func (m model) listHelp() string {
-	if m.state == stateResults {
-		return "enter select · esc back · ctrl+t themes · ctrl+c quit\n/ fuzzy · s sort field · o sort dir · f field · F value · tab cycle values"
+const (
+	resultsHelp  = "enter select · esc back · / filter · s sort · o order · f filter field · F filter value · tab next value · ctrl+t themes"
+	versionsHelp = "enter select · / filter · esc back · ctrl+t themes"
+)
+
+func (m model) resultsSubtitle() string {
+	line := m.sortFilterStatus()
+	if m.results.FilterState() == list.FilterApplied {
+		line = fmt.Sprintf("/%s · ", m.results.FilterValue()) + line
 	}
-	return "enter select · / filter · esc back · ctrl+t themes · ctrl+c quit"
+	return line
 }
 
-// renderHelp splits a help string on newlines, then on " · ", and renders each
-// segment's key (first token) in the accent color and its label in the muted
-// color. This keeps keybindings discoverable while making the footer recede.
+// viewResults renders the chart list.
+func (m model) viewResults() string {
+	m.sizeLists()
+	body := m.results.View()
+	if len(m.results.Items()) == 0 {
+		body = m.styles.muted.Render("No chart to show. Change the filter (f) or press esc to search again.")
+	}
+	return m.screen("Choose a chart", m.resultsSubtitle(), body, resultsHelp)
+}
+
+// viewVersions renders the version list.
+func (m model) viewVersions() string {
+	m.sizeLists()
+	body := m.versions.View()
+	if len(m.versions.Items()) == 0 {
+		body = m.styles.muted.Render("No version published for this chart.")
+	}
+	return m.screen("Choose a version", m.selectedPkg.Name, body, versionsHelp)
+}
+
+// renderHelp wraps "key label" segments to the panel width, each key in the
+// accent color and its label muted so the footer recedes.
 func (m model) renderHelp(help string) string {
-	lines := strings.Split(help, "\n")
-	rendered := make([]string, len(lines))
-	for i, line := range lines {
-		segments := strings.Split(line, " · ")
-		parts := make([]string, 0, len(segments))
-		for _, seg := range segments {
-			key, label, found := strings.Cut(seg, " ")
-			if !found {
-				parts = append(parts, m.styles.selected.Render(seg))
-				continue
-			}
-			parts = append(parts, m.styles.selected.Render(key)+m.styles.help.Render(" "+label))
+	width := m.contentWidth()
+	sep := m.styles.faint.Render(" · ")
+	var lines []string
+	line := ""
+	for _, seg := range strings.Split(strings.ReplaceAll(help, "\n", " · "), " · ") {
+		key, label, found := strings.Cut(seg, " ")
+		part := m.styles.selected.Render(key)
+		if found {
+			part += m.styles.help.Render(" " + label)
 		}
-		rendered[i] = strings.Join(parts, m.styles.faint.Render(" · "))
+		switch {
+		case line == "":
+			line = part
+		case lipgloss.Width(line)+3+lipgloss.Width(part) <= width:
+			line += sep + part
+		default:
+			lines = append(lines, line)
+			line = part
+		}
 	}
-	return strings.Join(rendered, "\n")
+	lines = append(lines, line)
+	// On short terminals the footer must not starve the body; keys are listed
+	// most important first.
+	if m.compact() {
+		lines = lines[:min(len(lines), max(1, m.height/8))]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // sortFilterStatus renders the current sort and filter settings as one line.
 func (m model) sortFilterStatus() string {
-	sortPart := fmt.Sprintf("sort: %s%s", sortFieldLabel(m.sortField), sortDirSymbol(m.sortDir))
 	filterPart := "filter: off"
 	if m.filterField != filterNone {
 		value := m.filterValue
@@ -143,9 +162,7 @@ func (m model) sortFilterStatus() string {
 		}
 		filterPart = fmt.Sprintf("filter: %s=%q", filterFieldLabel(m.filterField), value)
 	}
-	count := fmt.Sprintf("%s %s", m.styles.selected.Render(fmt.Sprintf("%d", len(m.visiblePackages()))), m.styles.muted.Render("shown"))
-	sep := m.styles.faint.Render(" · ")
-	return strings.Join([]string{m.styles.muted.Render(sortPart), m.styles.muted.Render(filterPart), count}, sep)
+	return fmt.Sprintf("%d shown · sort: %s%s · %s", len(m.visiblePackages()), sortFieldLabel(m.sortField), sortDirSymbol(m.sortDir), filterPart)
 }
 
 // viewFilterInput renders the filter substring entry prompt.
@@ -155,28 +172,47 @@ func (m model) viewFilterInput() string {
 		"enter apply · tab cycle · esc cancel")
 }
 
+const (
+	reviewHelp      = "enter download · space toggle · esc back · a add · d delete · A all · N none · i invert · e save review · ctrl+t themes"
+	emptyReviewHelp = "enter bundle chart (no images) · a add · e save review · esc back · ctrl+t themes"
+)
+
+func (m model) reviewTitle() (title, subtitle, help string) {
+	title = fmt.Sprintf("Images · %s %s", m.selectedPkg.Name, m.selectedVersion)
+	subtitle = fmt.Sprintf("%d selected of %d", m.countSelected(), len(m.reviewImages))
+	help = reviewHelp
+	if len(m.reviewImages) == 0 {
+		help = emptyReviewHelp
+	}
+	return title, subtitle, help
+}
+
+func (m model) reviewMeta() string {
+	prefix := "no registry prefix"
+	if m.cfg.RegistryPrefix != "" {
+		prefix = "prefix " + m.cfg.RegistryPrefix
+	}
+	line := fmt.Sprintf("%s · %s · out %s", m.cfg.Platform, prefix, m.cfg.OutputDir)
+	return m.styles.muted.Render(truncateMiddle(line, m.contentWidth()))
+}
+
 // viewReview renders the image checklist inside the app frame. Only a window
 // of rows is drawn so large charts remain navigable on short terminals.
 func (m model) viewReview() string {
-	title := fmt.Sprintf("Images · %s %s", m.selectedPkg.Name, m.selectedVersion)
-	subtitle := fmt.Sprintf("%d selected of %d", m.countSelected(), len(m.reviewImages))
-
-	var rows strings.Builder
+	title, subtitle, help := m.reviewTitle()
+	var rows []string
+	if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
+		rows = append(rows, m.styles.errorMsg.Width(m.contentWidth()).Render(skippedDocumentsWarning(skipped)))
+	}
 	if len(m.reviewImages) == 0 {
-		rows.WriteString(m.styles.muted.Render("No images in the review list. Press enter to bundle the chart alone (e.g. CRDs/manifests), or 'a' to add an image manually."))
+		rows = append(rows, m.styles.muted.Width(m.contentWidth()).Render("No images in the review list. Press enter to bundle the chart alone (e.g. CRDs/manifests), or 'a' to add an image manually."))
 	} else {
 		start, visible := m.reviewViewport()
-		end := start + visible
-		if end > len(m.reviewImages) {
-			end = len(m.reviewImages)
-		}
+		end := min(start+visible, len(m.reviewImages))
 		refWidth := m.reviewInnerWidth()
 		if start > 0 {
-			rows.WriteString(m.styles.faint.Render(fmt.Sprintf("↑ %d more", start)))
-			rows.WriteString("\n")
+			rows = append(rows, m.styles.faint.Render(fmt.Sprintf("↑ %d more", start)))
 		}
-		// Body width inside the framed panel so the hover wash spans the whole row.
-		rowWidth := m.reviewRowWidth()
 		for index := start; index < end; index++ {
 			img := m.reviewImages[index]
 			cursor := "  "
@@ -193,44 +229,31 @@ func (m model) viewReview() string {
 			}
 			ref := truncateMiddle(img.Ref, refWidth-lipgloss.Width(marker))
 			line := fmt.Sprintf("%s%s %s", cursor, box, ref)
-			if index == m.reviewCursor {
+			switch {
+			case index == m.reviewCursor:
 				// Full-width soft wash — Width pads trailing cells so the
-				// bar spans the whole row, not just the character run. The
-				// marker stays plain inside the washed line.
-				line = m.styles.hover.Width(rowWidth).Render(line + marker)
-			} else if img.Selected {
-				line = fmt.Sprintf("%s%s %s", cursor, m.styles.checked.Render(box), m.styles.primary.Render(ref)) + m.styles.errorMsg.Render(marker)
-			} else {
-				line = m.styles.primary.Render(line) + m.styles.errorMsg.Render(marker)
+				// bar spans the whole row, not just the character run.
+				line = m.styles.hover.Width(m.reviewRowWidth()).Render(line + marker)
+			case img.Selected:
+				line = m.styles.primary.Render(cursor) + m.styles.checked.Render(box) + m.styles.primary.Render(" "+ref) + m.styles.errorMsg.Render(marker)
+			default:
+				line = m.styles.muted.Render(line) + m.styles.errorMsg.Render(marker)
 			}
-			rows.WriteString(line)
-			if index < end-1 {
-				rows.WriteString("\n")
-			}
+			rows = append(rows, line)
 		}
 		if end < len(m.reviewImages) {
-			rows.WriteString("\n")
-			rows.WriteString(m.styles.faint.Render(fmt.Sprintf("↓ %d more", len(m.reviewImages)-end)))
+			rows = append(rows, m.styles.faint.Render(fmt.Sprintf("↓ %d more", len(m.reviewImages)-end)))
 		}
 	}
-
-	meta := m.styles.muted.Render(fmt.Sprintf("prefix %s · platform %s · out %s",
-		m.cfg.RegistryPrefix, m.cfg.Platform, m.cfg.OutputDir))
-	body := lipgloss.JoinVertical(lipgloss.Left, rows.String(), "", meta)
-	if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
-		body = lipgloss.JoinVertical(lipgloss.Left, m.styles.errorMsg.Render(skippedDocumentsWarning(skipped)), "", body)
+	if !m.compact() {
+		rows = append(rows, "", m.reviewMeta())
 	}
-	// Chart-only chart: "download" is misleading with nothing to pull.
-	help := "space toggle · A all · N none · i invert · a add · d delete\ne save review · j/k move · pgup/pgdn · g/G · enter download\nctrl+t themes · esc back"
-	if len(m.reviewImages) == 0 {
-		help = "enter bundle chart (no images) · a add · e save review · ctrl+t themes · esc back"
-	}
-	return m.screen(title, subtitle, body, help)
+	return m.screen(title, subtitle, strings.Join(rows, "\n"), help)
 }
 
 // viewAddImage renders the manual image entry prompt.
 func (m model) viewAddImage() string {
-	return m.screen("Add an image reference", "", m.addInput.View(), "enter add · ctrl+t themes · esc cancel")
+	return m.screen("Add an image reference", "Format: registry/repository:tag or @sha256 digest", m.addInput.View(), "enter add · esc cancel · ctrl+t themes")
 }
 
 func (m model) viewSaveImages() string {
@@ -251,36 +274,39 @@ func (m model) viewDownloading() string {
 	if m.downTotal > 0 {
 		percent = float64(m.downCurrent) / float64(m.downTotal)
 	}
+	title := fmt.Sprintf("Downloading images · %s %s", m.selectedPkg.Name, m.selectedVersion)
+	const help = "esc cancel · ctrl+c quit"
 
-	lines := []string{
-		fmt.Sprintf("%s  %s", m.progress.ViewAs(percent), m.styles.primary.Render(fmt.Sprintf("%d/%d", m.downCurrent, m.downTotal))),
-		"",
-	}
+	count := fmt.Sprintf("  %d/%d", m.downCurrent, m.downTotal)
+	bar := m.progress
+	bar.SetWidth(max(10, m.contentWidth()-lipgloss.Width(count)))
+	lines := []string{bar.ViewAs(percent) + m.styles.primary.Render(count), ""}
 
-	// Render up to a screenful of in-flight images, each with a mini bar.
 	// Sort refs for stable display (map iteration order is random).
 	refs := make([]string, 0, len(m.imageProgress))
 	for ref := range m.imageProgress {
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	for _, ref := range refs {
+	// Two rows per image: the reference, then its bar and byte count.
+	room := max(1, (m.bodyHeight(title, "", help)-len(lines)-1)/2)
+	for i, ref := range refs {
+		if i == room && len(refs) > room {
+			lines = append(lines, m.styles.faint.Render(fmt.Sprintf("+ %d more in progress", len(refs)-room)))
+			break
+		}
 		p := m.imageProgress[ref]
-		lines = append(lines, fmt.Sprintf("%s %s %s",
-			m.miniBar(p.written, p.total, 20), ref, m.byteLabel(p.written, p.total)))
+		lines = append(lines,
+			m.styles.primary.Render(truncateMiddle(ref, m.contentWidth())),
+			fmt.Sprintf("%s %s", m.miniBar(p.written, p.total, max(8, min(30, m.contentWidth()-26))), m.byteLabel(p.written, p.total)))
 	}
 	if len(refs) == 0 {
-		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%s waiting for first bytes…", m.spinner.View())))
+		lines = append(lines, m.styles.muted.Render(m.spinner.View()+" waiting for first bytes…"))
 	}
-
 	if len(m.failures) > 0 {
-		lines = append(lines, m.styles.errorMsg.Render(
-			fmt.Sprintf("%d failed so far", len(m.failures))))
+		lines = append(lines, m.styles.errorMsg.Render(fmt.Sprintf("%d failed so far", len(m.failures))))
 	}
-
-	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	title := fmt.Sprintf("Downloading images · %s %s", m.selectedPkg.Name, m.selectedVersion)
-	return m.screen(title, "", body, "esc cancel · ctrl+t themes · ctrl+c quit")
+	return m.screen(title, "", strings.Join(lines, "\n"), help)
 }
 
 // miniBar renders a width-cell ASCII progress bar for (written/total).
@@ -321,43 +347,65 @@ func (m model) byteLabel(written, total int64) string {
 // Bundle ignores ctx, so Esc is a no-op; only ctrl+c aborts the whole process.
 func (m model) viewBundling() string {
 	body := lipgloss.JoinVertical(lipgloss.Left,
-		fmt.Sprintf("%s %s", m.spinner.View(), m.styles.primary.Render("Assembling bundle…")),
+		m.spinnerLine("Assembling bundle…"),
 		m.styles.muted.Render("esc is disabled while the archive is written"),
-		"",
-		m.renderHelp("ctrl+c quit"),
 	)
-	return m.frame(body)
+	return m.screen("", "", body, "ctrl+c quit")
+}
+
+// failureBlock renders one failed image: its reference and the reason, on at
+// most three rows.
+func (m model) failureBlock(f pipeline.ImageFailure) []string {
+	width := m.contentWidth()
+	rows := []string{m.styles.selected.Render(truncateMiddle(f.Ref, width))}
+	reason := strings.Split(ansi.Wrap(failureReason(f), width-2, " /"), "\n")
+	if len(reason) > 2 {
+		reason = []string{reason[0], truncateMiddle(strings.Join(reason[1:], " "), width-2)}
+	}
+	for _, line := range reason {
+		rows = append(rows, m.styles.muted.Render("  "+line))
+	}
+	return rows
+}
+
+// failureReason drops the noise around a pull error: the reference is already
+// shown above it, and a cancelled pull needs no transport detail.
+func failureReason(f pipeline.ImageFailure) string {
+	if errors.Is(f.Err, context.Canceled) {
+		return "cancelled before completion"
+	}
+	reason := errLine(f.Err)
+	for _, verb := range []string{"save ", "pull "} {
+		reason = strings.TrimPrefix(reason, verb+f.Ref+": ")
+	}
+	return reason
 }
 
 // viewDownloadReview lists the images that failed to download and the reasons,
 // letting the user retry, continue, or abort.
 func (m model) viewDownloadReview() string {
-	var rows strings.Builder
-	for index, f := range m.failures {
-		rows.WriteString(m.styles.selected.Render(f.Ref))
-		rows.WriteString("\n")
-		rows.WriteString(m.styles.muted.Render("  " + errLine(f.Err)))
-		if index < len(m.failures)-1 {
-			rows.WriteString("\n")
-		}
-	}
-
-	ok := m.styles.muted.Render(fmt.Sprintf("%d downloaded successfully", len(m.entries)))
-	footer := "r retry failed · q abort"
+	title := fmt.Sprintf("%d image(s) failed to download", len(m.failures))
+	subtitle := fmt.Sprintf("%d downloaded successfully", len(m.entries))
+	help := "r retry failed · j/k scroll · esc back to images · q quit"
 	if len(m.entries) > 0 {
-		footer = fmt.Sprintf("r retry failed · c continue with %d · q abort", len(m.entries))
+		help = fmt.Sprintf("r retry failed · c continue with %d · j/k scroll · esc back to images · q quit", len(m.entries))
 	}
-
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		m.styles.errorMsg.Render(fmt.Sprintf("%d image(s) failed to download", len(m.failures))),
-		"",
-		rows.String(),
-		"",
-		ok,
-		"",
-		m.renderHelp(footer),
-	)
-	return m.frame(body)
+	height := m.bodyHeight(title, subtitle, help)
+	var rows []string
+	start := min(m.failureOffset, max(0, len(m.failures)-1))
+	if start > 0 {
+		rows = append(rows, m.styles.faint.Render(fmt.Sprintf("↑ %d more", start)))
+	}
+	for i := start; i < len(m.failures); i++ {
+		block := m.failureBlock(m.failures[i])
+		// Keep one row for the "more" marker, but always show one failure.
+		if i > start && len(rows)+len(block) > height-1 {
+			rows = append(rows, m.styles.faint.Render(fmt.Sprintf("↓ %d more", len(m.failures)-i)))
+			break
+		}
+		rows = append(rows, block...)
+	}
+	return m.screen(title, subtitle, strings.Join(rows, "\n"), help)
 }
 
 // humanBytes formats a byte count with a binary unit suffix, e.g. 1536 -> "1.5 KiB".
@@ -384,54 +432,61 @@ func errLine(err error) string {
 
 // viewDone renders the success summary with image counts and next-step hints.
 func (m model) viewDone() string {
-	lines := []string{
-		m.styles.success.Render("✓ Bundle created"),
-		"",
-		m.bundlePath,
-	}
-	if sizeHint := bundleSizeHint(m.bundlePath); sizeHint != "" {
-		lines = append(lines, m.styles.muted.Render(sizeHint))
-	}
-	lines = append(lines, "")
+	const help = "a add another chart · n new session · q quit · ctrl+t themes"
+	width := m.contentWidth()
+	summary := fmt.Sprintf("%d images", len(m.entries))
 	// A chart-only bundle (e.g. a CRD chart) ships no images, so load.sh has
 	// nothing to push — say so and point at the chart instead of load.sh.
 	chartOnly := len(m.entries) == 0 && len(m.failures) == 0
+	style := m.styles.muted
 	switch {
 	case chartOnly:
-		lines = append(lines, m.styles.muted.Render("chart only · no images (CRDs/manifests in the chart)"))
+		summary = "chart only · no images (CRDs/manifests in the chart)"
 	case len(m.failures) > 0:
-		lines = append(lines, m.styles.errorMsg.Render(fmt.Sprintf("%d images · %d failed (skipped)", len(m.entries), len(m.failures))))
-	default:
-		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%d images", len(m.entries))))
+		summary = fmt.Sprintf("%d images · %d failed (skipped)", len(m.entries), len(m.failures))
+		style = m.styles.errorMsg
 	}
+	if size := bundleSizeHint(m.bundlePath); size != "" {
+		summary += " · " + size
+	}
+	// On narrow terminals the directory moves to a cd line, so the name and the
+	// commands stay whole.
+	path, dir := m.bundlePath, ""
+	if len("helmdownloader verify ")+len(shellArg(path))+2 > width && filepath.Dir(path) != "." {
+		dir, path = filepath.Dir(path), filepath.Base(path)
+	}
+	lines := []string{m.styles.primary.Render(path), style.Render(summary)}
 	if skipped := len(m.prepared.SkippedDocuments); skipped > 0 {
 		lines = append(lines, m.styles.errorMsg.Render(skippedDocumentsWarning(skipped)+" (listed in HOWTO.txt)"))
 	}
-	extract := bundleExtractCmd(m.bundlePath)
-	next := fmt.Sprintf("  %s && ./load.sh", extract)
-	if chartOnly {
-		next = fmt.Sprintf("  %s   # extract the chart, then helm install", extract)
+
+	var next []string
+	if dir != "" {
+		next = append(next, "cd "+shellArg(dir))
 	}
-	lines = append(lines,
-		"",
-		m.styles.muted.Render("Next:"),
-		m.styles.muted.Render(fmt.Sprintf("  helmdownloader verify %s", shellArg(m.bundlePath))),
-		m.styles.muted.Render(next),
-	)
+	next = append(next, "helmdownloader verify "+shellArg(path))
+	if chartOnly {
+		next = append(next, bundleExtractCmd(path)+"   # extract the chart, then helm install")
+	} else {
+		next = append(next, bundleExtractCmd(path)+" && ./load.sh")
+	}
+	if !m.compact() {
+		lines = append(lines, "")
+	}
+	lines = append(lines, m.styles.muted.Render("Next:"))
+	for _, cmd := range next {
+		lines = append(lines, m.styles.primary.Render("  "+cmd))
+	}
 	// When the user chained charts this session, list every bundle produced so
 	// far — each chart ships its own archive.
 	if len(m.sessionBundles) > 1 {
 		lines = append(lines, "",
 			m.styles.muted.Render(fmt.Sprintf("Session bundles (%d):", len(m.sessionBundles))))
 		for _, recorded := range m.sessionBundles {
-			lines = append(lines, m.styles.muted.Render("  "+recorded.path))
+			lines = append(lines, m.styles.muted.Render("  "+truncateMiddle(recorded.path, width-2)))
 		}
 	}
-	lines = append(lines,
-		"",
-		m.renderHelp("a add another chart · n new session · ctrl+t themes · q quit"),
-	)
-	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	return m.screen("✓ Bundle created", "", strings.Join(lines, "\n"), help)
 }
 
 // skippedDocumentsWarning tells the user that discovery could not read part of
@@ -478,48 +533,53 @@ func (m model) viewError() string {
 	if m.errStep != "" {
 		title = fmt.Sprintf("Error · %s", m.errStep)
 	}
-	lines := []string{m.styles.errorMsg.Render(title), ""}
-	if m.err != nil {
-		lines = append(lines, m.err.Error())
-	}
-	help := "n new session · ctrl+t themes · q quit"
+	help := "n new session · q quit · ctrl+t themes"
 	if _, ok := errorReturnState(m.errStep, m.selectedPkg.Name != ""); ok {
-		help = "esc back · n new session · ctrl+t themes · q quit"
+		help = "esc back · n new session · q quit · ctrl+t themes"
 	}
-	lines = append(lines, "", m.renderHelp(help))
-	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	message := ""
+	if m.err != nil {
+		message = m.err.Error()
+	}
+	// Keep the start (what failed) and the end (why) of long tool output.
+	lines := strings.Split(ansi.Wrap(message, m.contentWidth(), " /&"), "\n")
+	if h := m.bodyHeight(title, "", help); len(lines) > h && h >= 3 {
+		head := (h - 1) / 2
+		tail := h - 1 - head
+		lines = append(append(lines[:head:head], "…"), lines[len(lines)-tail:]...)
+	}
+	return m.screen(title, "", m.styles.primary.Render(strings.Join(lines, "\n")), help)
 }
 
 // viewThemeMenu renders the theme picker. Moving the cursor live-previews the
 // palette; Enter keeps it, Esc restores the previous theme.
 func (m model) viewThemeMenu() string {
-	var rows strings.Builder
+	const help = "enter apply · esc cancel · j/k move · 1-6 jump"
+	var rows []string
 	for i, name := range themeMenuEntries() {
 		marker := "  "
 		line := fmt.Sprintf("%d  %s", i+1, name.label)
 		if name.id == m.themeBeforeMenu {
 			line += "  (was)"
 		}
-		if i == m.themeMenuCursor {
-			marker = "▸ "
-			rows.WriteString(m.styles.hover.Render(marker + line))
-		} else if name.id == config.NormalizeTheme(m.cfg.Theme) {
-			rows.WriteString(m.styles.selected.Render(marker + line))
-		} else {
-			rows.WriteString(m.styles.primary.Render(marker + line))
-		}
-		if i < len(config.ThemeMenu)-1 {
-			rows.WriteString("\n")
+		switch {
+		case i == m.themeMenuCursor:
+			rows = append(rows, m.styles.hover.Render("▸ "+line))
+		case name.id == config.NormalizeTheme(m.cfg.Theme):
+			rows = append(rows, m.styles.selected.Render(marker+line))
+		default:
+			rows = append(rows, m.styles.primary.Render(marker+line))
 		}
 	}
-	preview := m.styles.muted.Render("preview: " + config.NormalizeTheme(m.cfg.Theme))
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		rows.String(),
-		"",
-		preview,
-	)
-	return m.screen("Theme", "choose a palette (live preview)", body,
-		"j/k move · 1-6 jump · enter apply · esc cancel")
+	subtitle := "choose a palette (live preview)"
+	// Keep the cursor row visible on short terminals.
+	if h := m.bodyHeight("Theme", subtitle, help) - 2; len(rows) > h+2 {
+		h = max(1, h+2)
+		start := max(0, min(m.themeMenuCursor-h/2, len(rows)-h))
+		rows = rows[start : start+h]
+	}
+	rows = append(rows, "", m.styles.muted.Render("preview: "+config.NormalizeTheme(m.cfg.Theme)))
+	return m.screen("Theme", subtitle, strings.Join(rows, "\n"), help)
 }
 
 // themeMenuEntry is one row in the theme picker.

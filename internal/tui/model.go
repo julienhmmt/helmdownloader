@@ -125,9 +125,11 @@ type model struct {
 	// context is cancelled and the UI waits for the download goroutine's
 	// final message so completed images are kept.
 	cancelling bool
-	entries    []bundle.ImageEntry
-	failures   []pipeline.ImageFailure
-	bundlePath string
+	// failureOffset scrolls the failed-images list.
+	failureOffset int
+	entries       []bundle.ImageEntry
+	failures      []pipeline.ImageFailure
+	bundlePath    string
 	// sessionBundles accumulates every bundle path created this session. The user
 	// can chain charts ("add another chart" on the done screen); each chart still
 	// produces its own bundle, and the done screen lists them all.
@@ -199,6 +201,7 @@ func newModel(cfg config.Config, logger *log.Logger) model {
 	prog := progress.New(
 		progress.WithColors(fill, empty),
 		progress.WithWidth(60),
+		progress.WithFillCharacters('━', '─'),
 	)
 	prog.EmptyColor = empty
 
@@ -221,17 +224,11 @@ func newModel(cfg config.Config, logger *log.Logger) model {
 	filter.SetStyles(textInputStyles(styles.palette))
 	filter.CharLimit = 100
 
-	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(styles.palette.accent).Padding(0, 1)
-
 	resultsList := list.New(nil, newHoverDelegate(styles.palette), 0, 0)
-	resultsList.Title = "Charts"
-	resultsList.SetShowHelp(false)
-	resultsList.Styles.Title = titleStyle
+	configureList(&resultsList)
 
 	versionsList := list.New(nil, newHoverDelegate(styles.palette), 0, 0)
-	versionsList.Title = "Versions"
-	versionsList.SetShowHelp(false)
-	versionsList.Styles.Title = titleStyle
+	configureList(&versionsList)
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -268,6 +265,33 @@ func newModel(cfg config.Config, logger *log.Logger) model {
 	return m
 }
 
+// configureList strips the list chrome the app layout already provides. Quit
+// keys are disabled so q/esc never leave the program behind the app's back.
+func configureList(l *list.Model) {
+	l.SetShowTitle(false)
+	l.SetShowStatusBar(false)
+	l.SetShowHelp(false)
+	l.DisableQuitKeybindings()
+}
+
+// sizeLists fits both lists and the text inputs to the current layout.
+func (m *model) sizeLists() {
+	if m.width <= 0 || m.height <= 0 {
+		return
+	}
+	width := m.contentWidth()
+	// The filter box takes rows of its own: show it only while typing.
+	m.results.SetShowFilter(m.results.FilterState() == list.Filtering)
+	m.versions.SetShowFilter(m.versions.FilterState() == list.Filtering)
+	m.results.SetSize(width, m.bodyHeight("Choose a chart", m.resultsSubtitle(), resultsHelp))
+	m.versions.SetSize(width, m.bodyHeight("Choose a version", m.selectedPkg.Name, versionsHelp))
+	// Prompt ("> ") and cursor take three cells.
+	m.search.SetWidth(width - 3)
+	m.addInput.SetWidth(width - 3)
+	m.saveInput.SetWidth(width - 3)
+	m.filter.SetWidth(width - 3)
+}
+
 // applyTheme rebuilds styles and list/spinner chrome from the active cfg.Theme.
 // Auto always follows m.detectedIsDark (terminal), never the last named theme.
 func (m *model) applyTheme() {
@@ -280,11 +304,8 @@ func (m *model) applyTheme() {
 	fill, empty := progressColors(m.styles.palette)
 	m.progress.FullColor = fill
 	m.progress.EmptyColor = empty
-	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(m.styles.palette.accent).Padding(0, 1)
 	m.results.SetDelegate(newHoverDelegate(m.styles.palette))
-	m.results.Styles.Title = titleStyle
 	m.versions.SetDelegate(newHoverDelegate(m.styles.palette))
-	m.versions.Styles.Title = titleStyle
 	// Text inputs keep dark-default ANSI styles unless re-themed — fix that so
 	// light mode does not show a white prompt/placeholder on cream.
 	inputStyles := textInputStyles(m.styles.palette)
