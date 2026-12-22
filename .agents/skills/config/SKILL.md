@@ -14,7 +14,7 @@ For **every** new setting, do all four:
 
 1. Field on `config.Config` with `yaml:"snake_case"` tag and godoc.
 2. Default in `config.Default()` when a zero value is wrong.
-3. CLI flag in `main.go` that overrides when set (sentinel zeros:
+3. CLI flag in `flags.go` (TUI-only: `main.go`) that overrides when set (sentinel zeros:
    empty string, `0`, or `-1` for "flag not passed" — match existing patterns).
 4. Document in `README.md` (flag table + example YAML).
 
@@ -31,7 +31,8 @@ without an intentional sentinel redesign.
 
 ```
 pkg/config/config.go   Config, Default, Load, DefaultPath
-main.go                flags, merge into cfg, stringSlice for repeatables
+flags.go               shared flags, merge into cfg, stringSlice for repeatables
+main.go                TUI-only flags, subcommands
 ~/.config/helmdownloader/config.yaml   user file (DefaultPath)
 ```
 
@@ -41,7 +42,7 @@ because unmarshaling onto a pre-filled struct.
 ## Repeatable flags
 
 ```go
-// main.go
+// flags.go
 type stringSlice []string
 func (s *stringSlice) String() string { return strings.Join(*s, ",") }
 func (s *stringSlice) Set(v string) error {
@@ -90,4 +91,4 @@ Used for `-values` and `-set`. Do not invent a second pattern.
 
 Add/extend `pkg/config/config_test.go` for Default and Load behavior.
 If a flag merges into cfg with a non-obvious zero sentinel, cover the merge
-logic or document it next to the flag in `main.go`.
+logic or document it next to the flag in `flags.go`.

@@ -16,7 +16,7 @@ Search (ArtifactHub) → Versions → Prepare (helm pull + template)
   → Bundle (.tar.gz | .tar.zst) → Done
 ```
 
-Entry: `main.go` loads `config`, merges CLI flags, validates compression,
+Entry: `main.go` loads `config`, merges CLI flags (`flags.go`), validates compression,
 runs `helm.Check`, then `tui.Run`. The TUI owns screens; `pkg/pipeline`
 owns orchestration.
 
@@ -87,7 +87,7 @@ owns orchestration.
 
 | Change | Location |
 | ------ | -------- |
-| New CLI flag / config field | `pkg/config` + `main.go` + README |
+| New CLI flag / config field | `pkg/config` + `flags.go` + README |
 | Image discovery heuristic | `pkg/images` (unit tests first) |
 | Pull / save / auth / progress | `pkg/registry` |
 | Archive contents / load.sh / verify | `pkg/bundle` |

@@ -57,8 +57,8 @@ for `Smoke` to be green on the commit to tag.
 2. **Preserve test seams**: `imageSaver` and `helmClient` in `pkg/pipeline` —
    tests inject fakes; do not couple production types into test-only paths.
 3. **Config is one source of truth**: new setting = field on `config.Config` +
-   default in `config.Default` + CLI flag in `main.go` + README docs. Repeatable
-   flags use `stringSlice` in `main.go`.
+   default in `config.Default` + CLI flag in `flags.go` + README docs. Repeatable
+   flags use `stringSlice` in `flags.go`.
 4. **Wrap errors**: `fmt.Errorf("...: %w", err)`. `errorlint` enforces this.
 5. **Do not add Docker/daemon dependency** — image I/O is go-containerregistry only.
    Helm is the only required external binary (`helm.Check` at startup).
@@ -80,7 +80,8 @@ for `Smoke` to be green on the commit to tag.
 
 | Path | Role |
 | ---- | ---- |
-| `main.go` | CLI flags, subcommands (`verify`, `diff`, `batch`), preflight, TUI entry |
+| `main.go` | Subcommands (`verify`, `diff`, `batch`), preflight, TUI entry |
+| `flags.go` | CLI flags shared by the TUI and `batch` |
 | `pkg/config` | YAML config + defaults |
 | `pkg/batch` | Headless YAML-list download loop (automation; no TUI) |
 | `pkg/artifacthub` | ArtifactHub REST (search, versions) |
