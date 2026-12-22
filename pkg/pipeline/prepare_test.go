@@ -121,6 +121,26 @@ func TestPrepare_HappyPath(t *testing.T) {
 	assert.Len(t, h.templateCalls, 1)
 }
 
+func TestPrepare_DropsUntaggedValuesImagePinnedByRender(t *testing.T) {
+	h := &fakeHelm{
+		valuesOut:   "global:\n  image:\n    repository: quay.io/argoproj/argocd\n    tag: \"\"\n",
+		templateOut: "image: quay.io/argoproj/argocd:v3.2.6\n",
+		subchartOut: []string{"image:\n  repository: ghcr.io/example/untagged\n"},
+	}
+	cfg := config.Default()
+	cfg.WorkDir = t.TempDir()
+	pl := newForTest(cfg, log.Discard(), h, &fakeSaver{})
+
+	prep, err := pl.Prepare(context.Background(), testPkg(), "9.3.4")
+	require.NoError(t, err)
+
+	got := make([]string, len(prep.Images))
+	for i, img := range prep.Images {
+		got[i] = img.Ref
+	}
+	assert.Equal(t, []string{"ghcr.io/example/untagged", "quay.io/argoproj/argocd:v3.2.6"}, got)
+}
+
 func TestPrepare_PullError(t *testing.T) {
 	h := &fakeHelm{pullErr: errors.New("pull boom")}
 	cfg := config.Default()

@@ -408,6 +408,7 @@ This means:
 - ✅ Images in initContainers are found
 - ✅ Sidecar images are found
 - ✅ Subchart images are found — every bundled `charts/*/values.yaml` is scanned, catching split-form images for components disabled by default
+- ✅ An image left untagged in `values.yaml` (`tag: ""`) is dropped when the render pins the same repository to a tag or digest; other untagged images are kept and flagged on Review
 - ⚠️ Images behind conditional logic (e.g. `{{- if .Values.monitoring.enabled }}`) may be missed if the condition is false with default values
 - ⚠️ A YAML document with a syntax error is skipped, and only that one: the other documents are still scanned. The Review and Done screens, `batch` and the bundle status all report it
 

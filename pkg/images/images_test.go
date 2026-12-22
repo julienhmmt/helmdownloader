@@ -130,6 +130,72 @@ extra:
 	assert.Equal(t, []string{"nginx:1.27", "redis:7"}, refs)
 }
 
+func TestExtractChart_UntaggedValues(t *testing.T) {
+	const argoValues = "global:\n  image:\n    repository: quay.io/argoproj/argocd\n    tag: \"\"\n"
+	tests := []struct {
+		name      string
+		manifests string
+		values    []string
+		want      []string
+	}{
+		{
+			name:      "dropped when render has a tag",
+			manifests: "image: quay.io/argoproj/argocd:v3.2.6\n",
+			values:    []string{argoValues},
+			want:      []string{"quay.io/argoproj/argocd:v3.2.6"},
+		},
+		{
+			name:      "dropped when render has a digest",
+			manifests: "image: quay.io/argoproj/argocd@sha256:abc\n",
+			values:    []string{argoValues},
+			want:      []string{"quay.io/argoproj/argocd@sha256:abc"},
+		},
+		{
+			name:      "dropped across docker hub shorthand and subcharts",
+			manifests: "image: docker.io/bitnami/redis:8\n",
+			values:    []string{"a: 1\n", "image:\n  repository: bitnami/redis\n"},
+			want:      []string{"docker.io/bitnami/redis:8"},
+		},
+		{
+			name:      "kept when absent from render",
+			manifests: "image: nginx:1.27\n",
+			values:    []string{argoValues},
+			want:      []string{"nginx:1.27", "quay.io/argoproj/argocd"},
+		},
+		{
+			name:      "kept when only values carry a tag",
+			manifests: "",
+			values:    []string{argoValues, "image: quay.io/argoproj/argocd:v1\n"},
+			want:      []string{"quay.io/argoproj/argocd", "quay.io/argoproj/argocd:v1"},
+		},
+		{
+			name:      "kept when the render itself uses it untagged",
+			manifests: "a:\n  image: quay.io/argoproj/argocd\nb:\n  image: quay.io/argoproj/argocd:v3.2.6\n",
+			values:    []string{argoValues},
+			want:      []string{"quay.io/argoproj/argocd", "quay.io/argoproj/argocd:v3.2.6"},
+		},
+		{
+			name:      "other registry and explicit tags are kept",
+			manifests: "image: localhost:5000/app/api:v1\n",
+			values:    []string{"a:\n  image: ghcr.io/app/api\nb:\n  image: localhost:5000/app/api:latest\nc:\n  image: localhost:5000/app/api\n"},
+			want:      []string{"ghcr.io/app/api", "localhost:5000/app/api:latest", "localhost:5000/app/api:v1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, skipped := images.ExtractChart(tt.manifests, tt.values...)
+			assert.Equal(t, tt.want, refsOf(got))
+			assert.Empty(t, skipped)
+		})
+	}
+}
+
+func TestExtractChart_CountsSkippedInAllSources(t *testing.T) {
+	got, skipped := images.ExtractChart("a: [unclosed", "b: [unclosed", "image: nginx:1\n")
+	assert.Equal(t, []string{"nginx:1"}, refsOf(got))
+	assert.Len(t, skipped, 2)
+}
+
 func TestRetag(t *testing.T) {
 	tests := []struct {
 		name   string

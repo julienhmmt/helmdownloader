@@ -32,6 +32,38 @@ func Extract(sources ...string) []Image {
 // not be read and was skipped, so callers can surface possible image loss. An
 // unreadable document never hides the images of the documents around it.
 func ExtractChecked(sources ...string) ([]Image, []string) {
+	seen, skipped := scanSources(sources...)
+	return sortedImages(seen), skipped
+}
+
+// ExtractChart is ExtractChecked for a chart: manifests is the rendered output
+// and values are the chart's values.yaml files. Values often leave the tag empty
+// (`tag: ""`) for the template to fill in, so an untagged reference found only
+// in values is dropped when the render pins the same repository to a tag or
+// digest. Any other untagged reference is kept.
+func ExtractChart(manifests string, values ...string) ([]Image, []string) {
+	seen, skipped := scanSources(manifests)
+	pinned := map[string]struct{}{}
+	for ref := range seen {
+		if repo, tag, digest := splitRef(ref); tag != "" || digest != "" {
+			pinned[normalizeName(repo)] = struct{}{}
+		}
+	}
+	declared, valuesSkipped := scanSources(values...)
+	for ref := range declared {
+		if repo, tag, digest := splitRef(ref); tag == "" && digest == "" {
+			if _, ok := pinned[normalizeName(repo)]; ok {
+				continue
+			}
+		}
+		seen[ref] = struct{}{}
+	}
+	return sortedImages(seen), append(skipped, valuesSkipped...)
+}
+
+// scanSources collects the image references of every YAML document in sources
+// and describes the documents that could not be read.
+func scanSources(sources ...string) (map[string]struct{}, []string) {
 	seen := map[string]struct{}{}
 	var skipped []string
 	for _, source := range sources {
@@ -41,6 +73,11 @@ func ExtractChecked(sources ...string) ([]Image, []string) {
 		}
 		skipped = append(skipped, unreadable...)
 	}
+	return seen, skipped
+}
+
+// sortedImages returns the references in seen as selected images, sorted.
+func sortedImages(seen map[string]struct{}) []Image {
 	refs := make([]string, 0, len(seen))
 	for ref := range seen {
 		refs = append(refs, ref)
@@ -50,7 +87,7 @@ func ExtractChecked(sources ...string) ([]Image, []string) {
 	for _, ref := range refs {
 		result = append(result, Image{Ref: ref, Selected: true})
 	}
-	return result, skipped
+	return result
 }
 
 // dropDuplicateKeys removes earlier occurrences of a repeated mapping key so
