@@ -285,6 +285,7 @@ Compares the image sets of two bundles by source reference and pinned digest, pr
 ```bash
 ./helmdownloader batch charts.yaml
 ./helmdownloader batch -config /path/to/config.yaml charts.yaml
+./helmdownloader batch -registry-prefix my.registry.local -output ./archives charts.yaml
 ```
 
 Downloads a whole list of charts headlessly — no TUI — so helmdownloader can run
@@ -299,10 +300,12 @@ charts:
 
 For each chart it resolves the version, pulls and renders the chart, downloads
 **every** discovered image (headless mode has no interactive image review), and
-writes a bundle — the same pipeline the TUI drives. All other settings
-(registry prefix, output dir, platform, concurrency, compression, proxy,
-`resume`, `registry_auth`, …) come from the [config file](#configuration-file);
-only `-config` is accepted as a flag.
+writes a bundle — the same pipeline the TUI drives.
+
+`batch` takes the same [CLI flags](#cli-flags) as the TUI, with the same
+precedence over the [config file](#configuration-file). Put them before the list
+file. `-values` and `-set` apply to every chart in the list. `-theme`,
+`-export-images` and `-import-images` are TUI only.
 
 Output is one line per chart plus a final summary:
 
