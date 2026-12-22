@@ -12,12 +12,9 @@ on:
       - 'img/**'
       - '.agents/**'
   pull_request:
+    # No paths-ignore: lint and build are required checks, so a PR where they
+    # never start can never be merged.
     branches: [ "main" ]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'img/**'
-      - '.agents/**'
 
 permissions:
   contents: read
