@@ -15,7 +15,7 @@ Run `helmdownloader version` to print the binary identity (release builds inject
 - **Review**: Manually add, remove, or toggle individual images before downloading (windowed list for large charts; image refs validated on add)
 - **Chart-only bundles**: Charts that ship no container images (e.g. CRD-only charts) bundle the chart alone — press `Enter` on the empty review screen to skip the download step
 - **Download**: Daemonless image pulling using [go-containerregistry](https://github.com/google/go-containerregistry) (no Docker required); per-image progress; Esc cancels busy work while keeping partial successes
-- **Archive**: Create a single compressed bundle per chart (`.tar.gz` or `.tar.zst`) with chart, values, retagged image tarballs, pinned digests, SPDX SBOM, checksums, and `load.sh`
+- **Archive**: Create a single compressed bundle per chart (`.tar.zst` by default, or `.tar.gz`) with chart, values, retagged image tarballs, pinned digests, SPDX SBOM, checksums, and `load.sh`
 - **Integrity**: `verify` and `diff` subcommands; `load.sh` checks `sha256sums.txt` (including itself) before load/push
 - **Security review**: Export the discovered image list as JSON, hand it to a security team, re-import the approved set
 - **Private registries**: Authenticated pulls via the default Docker keychain (`-registry-auth`)
@@ -147,7 +147,7 @@ The status line reports the active `sort:`, `filter:`, and the count of charts s
 | `-temp-dir` | (from config) | Parent directory for temporary work directories. If not writable, a fallback is chosen and a warning printed |
 | `-resume` | `false` | Reuse image tarballs already present in a persistent work dir instead of re-pulling (use with `-work-dir`). Reuse requires matching content-hash (`.sha256`) and registry digest (`.digest`) sidecars from a prior successful pull; truncated/corrupt tarballs and older work dirs without content hashes re-pull safely. After a PARTIAL bundle the downloaded tarballs are kept in the work dir so a rerun pulls only the missing images. |
 | `-registry-auth` | `false` | Enable authenticated pulls from private registries using the default Docker keychain |
-| `-compression` | `gzip` | Bundle compression codec: `gzip` (`.tar.gz`) or `zstd` (`.tar.zst`, smaller) |
+| `-compression` | `zstd` | Bundle compression codec: `zstd` (`.tar.zst`) or `gzip` (`.tar.gz`, for hosts without zstd) |
 | `-min-free-mb` | `500` | Minimum free disk space (MiB) required on the work dir before downloading; `0` disables the check |
 | `-concurrency` | `4` | Maximum number of images downloaded in parallel |
 | `-retries` | `2` | Retry attempts per failed image pull (exponential backoff) |
@@ -181,7 +181,7 @@ work_dir: ""
 temp_dir: ""              # system temp dir (e.g. /tmp); checked for write permissions at startup
 concurrency: 4
 retries: 2
-compression: "gzip"          # gzip (.tar.gz) or zstd (.tar.zst, smaller)
+compression: "zstd"          # zstd (.tar.zst) or gzip (.tar.gz)
 min_free_disk_mb: 500        # free space required on work dir; 0 disables
 resume: false                # reuse tarballs already in a persistent work_dir
 https_proxy: "http://proxy.domain.local:3128"
@@ -267,7 +267,7 @@ Prints the tool identity (`helmdownloader <version>`). Release builds inject the
 #### verify
 
 ```bash
-./helmdownloader verify argo-cd-1.0.0-bundle.tar.gz
+./helmdownloader verify argo-cd-1.0.0-bundle.tar.zst
 ```
 
 Checks bundle integrity without contacting any registry: re-hashes every file listed in `sha256sums.txt` (including `load.sh`) and confirms `manifest.json` is well-formed with a non-empty digest for every image. It also rejects duplicate archive entries, files not listed in `sha256sums.txt`, and symlinks or other non-regular entries, so a bundle edited after creation fails. Exits 0 if intact, 1 on any mismatch, 2 on bad usage. Use this on the airgapped side after transfer, before running `load.sh`.
@@ -275,7 +275,7 @@ Checks bundle integrity without contacting any registry: re-hashes every file li
 #### diff
 
 ```bash
-./helmdownloader diff argo-cd-1.8.0-bundle.tar.gz argo-cd-1.9.0-bundle.tar.gz
+./helmdownloader diff argo-cd-1.8.0-bundle.tar.zst argo-cd-1.9.0-bundle.tar.zst
 ```
 
 Compares the image sets of two bundles by source reference and pinned digest, printing `+` added, `-` removed, and `~` changed (with old → new digest). Use this to see exactly what to re-mirror when updating a chart version in an airgapped environment.
@@ -307,8 +307,8 @@ only `-config` is accepted as a flag.
 Output is one line per chart plus a final summary:
 
 ```text
-[1/2] bitnami/nginx@15.1.0 ... ok -> archives/nginx-15.1.0-bundle.tar.gz
-[2/2] prometheus-community/kube-prometheus-stack ... ok -> archives/kube-prometheus-stack-77.11.0-bundle.tar.gz
+[1/2] bitnami/nginx@15.1.0 ... ok -> archives/nginx-15.1.0-bundle.tar.zst
+[2/2] prometheus-community/kube-prometheus-stack ... ok -> archives/kube-prometheus-stack-77.11.0-bundle.tar.zst
 2/2 chart(s) succeeded
 ```
 
@@ -324,7 +324,7 @@ rejects incomplete deliveries without losing partial bundles or skipping later c
 
 ## Bundle Format
 
-Each bundle is a `.tar.gz` (or `.tar.zst` with `-compression zstd`) named `<chart>-<version>-bundle.tar.gz` containing:
+Each bundle is a `.tar.zst` (or `.tar.gz` with `-compression gzip`) named `<chart>-<version>-bundle.tar.zst` containing:
 
 ```text
 <chart>-<version>.tgz     # the Helm chart
@@ -351,7 +351,7 @@ An SPDX 2.3 JSON SBOM (`sbom.spdx.json`) lists the chart and every image with it
 On the airgapped side, extract the bundle and run the generated `load.sh` to load every image into your container engine and push it to the target registry:
 
 ```bash
-tar xzf argo-cd-1.0.0-bundle.tar.gz
+tar --zstd -xf argo-cd-1.0.0-bundle.tar.zst
 ./load.sh                  # verifies checksums, then loads + pushes (docker by default)
 ENGINE=podman ./load.sh    # use podman instead
 DRY_RUN=1 ./load.sh        # print load/push commands without running them
@@ -381,7 +381,7 @@ DRY_RUN=1 ./load.sh        # print load/push commands without running them
               └──────────────┬──────────────┘
                              │
               ┌──────────────▼──────────────┐
-              │  bundle as .tar.gz / .tar.zst│
+              │  bundle as .tar.zst / .tar.gz│
               │  + SBOM + checksums + load.sh│
               └─────────────────────────────┘
 ```

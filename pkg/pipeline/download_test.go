@@ -660,3 +660,13 @@ func TestSaveWithRetry_PermanentStatusesNotRetried(t *testing.T) {
 		})
 	}
 }
+
+func TestDownload_TempWorkDirWritesNoResumeSidecars(t *testing.T) {
+	p := newTestPipeline(&fakeSaver{}, 1)
+	entries, failures, err := p.Download(context.Background(), Prepared{WorkDir: t.TempDir(), TempWorkDir: true}, []string{"nginx:1.27"}, nil, nil)
+	require.NoError(t, err)
+	require.Empty(t, failures)
+	require.Len(t, entries, 1)
+	assert.NoFileExists(t, entries[0].TarPath+".digest")
+	assert.NoFileExists(t, entries[0].TarPath+".sha256")
+}

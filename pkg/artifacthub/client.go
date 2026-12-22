@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/julienhmmt/helmdownloader/pkg/log"
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 const helmKind = "0"
@@ -178,19 +179,19 @@ type rawPackage struct {
 
 func (r rawPackage) toPackage() Package {
 	return Package{
-		Name:                    r.Name,
-		RepoName:                r.Repository.Name,
-		RepoDisplayName:         r.Repository.DisplayName,
-		RepoURL:                 r.Repository.URL,
-		Version:                 r.Version,
-		AppVersion:              r.AppVersion,
-		Description:             r.Description,
+		Name:                    sanitize.Line(r.Name),
+		RepoName:                sanitize.Line(r.Repository.Name),
+		RepoDisplayName:         sanitize.Line(r.Repository.DisplayName),
+		RepoURL:                 sanitize.Line(r.Repository.URL),
+		Version:                 sanitize.Line(r.Version),
+		AppVersion:              sanitize.Line(r.AppVersion),
+		Description:             sanitize.Line(r.Description),
 		Stars:                   r.Stars,
 		Official:                r.Repository.Official,
 		Deprecated:              r.Deprecated,
-		Author:                  r.Repository.UserAlias,
-		Organization:            r.Repository.OrganizationName,
-		OrganizationDisplayName: r.Repository.OrganizationDisplayName,
+		Author:                  sanitize.Line(r.Repository.UserAlias),
+		Organization:            sanitize.Line(r.Repository.OrganizationName),
+		OrganizationDisplayName: sanitize.Line(r.Repository.OrganizationDisplayName),
 		LastUpdated:             r.Timestamp,
 	}
 }
@@ -208,5 +209,7 @@ type rawVersion struct {
 }
 
 func (r rawVersion) toVersion() Version {
+	r.Version = sanitize.Line(r.Version)
+	r.AppVersion = sanitize.Line(r.AppVersion)
 	return Version(r)
 }

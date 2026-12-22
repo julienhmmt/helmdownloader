@@ -20,6 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/julienhmmt/helmdownloader/pkg/log"
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // BytesFunc reports cumulative bytes written for an image and the best-effort
@@ -107,9 +108,9 @@ func (p *Puller) buildOpts(ctx context.Context) ([]crane.Option, error) {
 }
 
 // proxiedTransport returns the cached proxied http.Transport, building it on
-// first call. It clones the stdlib default transport so we keep its sane
-// timeouts, idle connection pool, and HTTP/2 support, overriding only the
-// proxy. The transport is shared across every Save call so the concurrent
+// first call. It clones go-containerregistry's default transport so a proxied
+// pull keeps the same timeouts, connection pool sizing, and HTTP/2 support as a
+// direct one, overriding only the proxy. The transport is shared across every Save call so the concurrent
 // batch reuses one warm TLS pool instead of handshaking per image.
 func (p *Puller) proxiedTransport() (*http.Transport, error) {
 	p.initOnce.Do(func() {
@@ -118,16 +119,12 @@ func (p *Puller) proxiedTransport() (*http.Transport, error) {
 			p.transportErr = fmt.Errorf("parse proxy URL %q: %w", p.proxy, err)
 			return
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport := remote.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(proxyURL)
 		p.transport = transport
 	})
 	return p.transport, p.transportErr
 }
-
-// transportForTest exposes the cached proxied transport for test assertions.
-// It is nil when no proxy is configured or before buildOpts has run.
-func (p *Puller) transportForTest() *http.Transport { return p.transport }
 
 // Save pulls srcRef for the configured platform and writes it to destPath as a
 // docker-style tarball, embedding destRef as the image's tag so a later
@@ -149,7 +146,7 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 	// through the transport set in buildOpts.
 	img, err := crane.Pull(srcRef, opts...)
 	if err != nil {
-		return "", fmt.Errorf("pull %s: %w", srcRef, err)
+		return "", fmt.Errorf("pull %s: %w", srcRef, sanitize.Error(err))
 	}
 
 	tag, err := name.NewTag(destRef)
@@ -169,7 +166,7 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 	if err := tarball.Write(tag, img, cw); err != nil {
 		_ = file.Close()
 		_ = os.Remove(destPath)
-		return "", fmt.Errorf("save %s: %w", destRef, err)
+		return "", fmt.Errorf("save %s: %w", destRef, sanitize.Error(err))
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(destPath)

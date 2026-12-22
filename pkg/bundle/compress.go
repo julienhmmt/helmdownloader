@@ -1,10 +1,10 @@
 package bundle
 
 import (
-	"compress/gzip"
 	"fmt"
 	"io"
 
+	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -19,14 +19,14 @@ func ValidateCompression(name string) error {
 }
 
 // compressorFor maps a compression name to its codec and file extension.
-// An empty name defaults to gzip. Unknown names are rejected.
+// An empty name defaults to zstd. Unknown names are rejected.
 func compressorFor(name string) (compressor, string, error) {
 	switch name {
-	case "", "gzip", "gz":
+	case "gzip", "gz":
 		return func(w io.Writer) (io.WriteCloser, error) {
 			return gzip.NewWriter(w), nil
 		}, "gz", nil
-	case "zstd", "zst":
+	case "", "zstd", "zst":
 		return func(w io.Writer) (io.WriteCloser, error) {
 			return zstd.NewWriter(w)
 		}, "zst", nil

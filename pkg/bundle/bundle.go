@@ -93,8 +93,8 @@ type Spec struct {
 	Images []ImageEntry
 	// OutputDir is where the bundle archive is written.
 	OutputDir string
-	// Compression selects the archive codec: "gzip" (default, .tar.gz) or
-	// "zstd" (.tar.zst), which gives a smaller bundle for airgap transfer.
+	// Compression selects the archive codec: "zstd" (default, .tar.zst) or
+	// "gzip" (.tar.gz) for hosts whose tar lacks zstd support.
 	Compression    string
 	Platform       string
 	RegistryPrefix string
@@ -187,7 +187,7 @@ func Create(spec Spec) (path string, err error) {
 		return "", err
 	}
 	checksums.add(sum, "manifest.json")
-	sbom, err := buildSBOM(spec, chartName, now)
+	sbom, err := buildSBOM(spec, now)
 	if err != nil {
 		return "", fmt.Errorf("build sbom: %w", err)
 	}

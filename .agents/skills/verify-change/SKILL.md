@@ -63,7 +63,8 @@ make go-lint
 
 ## CI parity
 
-GitHub Actions (`.github/workflows/go.yml`) skip docs-only pushes/PRs; otherwise they run:
+GitHub Actions (`.github/workflows/go.yml`) run on every pull request and skip
+docs-only pushes to `main`. They run:
 
 - `go build -v ./...`
 - `go vet ./...`

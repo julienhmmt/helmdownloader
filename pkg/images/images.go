@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"gopkg.in/yaml.v3"
+
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // Image is a single container image reference discovered in a chart.
@@ -20,24 +22,12 @@ type Image struct {
 	Selected bool
 }
 
-// Extract parses one or more YAML sources (rendered manifests and/or a chart's
-// values.yaml) and returns the unique, sorted set of image references found
-// under any "image" key. Each source may contain multiple YAML documents.
-func Extract(sources ...string) []Image {
-	found, _ := ExtractChecked(sources...)
-	return found
-}
-
-// ExtractChecked is Extract that also describes every YAML document that could
+// ExtractChart returns the unique, sorted image references found under any
+// "image" key of a chart, plus a description of every YAML document that could
 // not be read and was skipped, so callers can surface possible image loss. An
 // unreadable document never hides the images of the documents around it.
-func ExtractChecked(sources ...string) ([]Image, []string) {
-	seen, skipped := scanSources(sources...)
-	return sortedImages(seen), skipped
-}
-
-// ExtractChart is ExtractChecked for a chart: manifests is the rendered output
-// and values are the chart's values.yaml files. Values often leave the tag empty
+//
+// manifests is the rendered output and values are the chart's values.yaml files. Values often leave the tag empty
 // (`tag: ""`) for the template to fill in, so an untagged reference found only
 // in values is dropped when the render pins the same repository to a tag or
 // digest. Any other untagged reference is kept.
@@ -208,7 +198,7 @@ func scalarString(v any) string {
 // image references (empty strings, templated leftovers, plain words).
 func isImageRef(ref string) bool {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.ContainsAny(ref, " \t\n{}") {
+	if ref == "" || strings.ContainsAny(ref, " \t\n{}") || sanitize.HasControl(ref) {
 		return false
 	}
 	// A real reference carries a tag, a digest, or a registry path separator.
@@ -218,7 +208,7 @@ func isImageRef(ref string) bool {
 // ValidRef reports whether ref is acceptable as a container image reference
 // for pull/retag. It applies the same light heuristics as discovery, then
 // rejects refs that cannot be normalized for pull (name.ParseReference).
-// Discovery (Extract) stays best-effort and does not call ValidRef.
+// Discovery (ExtractChart) stays best-effort and does not call ValidRef.
 func ValidRef(ref string) bool {
 	ref = strings.TrimSpace(ref)
 	if !isImageRef(ref) {
