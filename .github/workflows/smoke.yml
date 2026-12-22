@@ -1,0 +1,52 @@
+# Network/helm smoke tests (ArtifactHub, helm pull). Kept apart from go.yml so an
+# external outage never blocks a pull request: on PRs a failure is a warning,
+# on main and on schedule it fails the run. Check it is green before tagging.
+name: Smoke
+
+on:
+  push:
+    # No paths-ignore: the release-notes commit that gets tagged must be tested.
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'img/**'
+      - '.agents/**'
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: 'go.mod'
+        cache: true
+
+    # helm is preinstalled on GitHub-hosted Ubuntu runners.
+    - name: Helm version
+      run: helm version --short
+
+    # One retry absorbs short outages.
+    - name: Smoke tests
+      id: smoke
+      continue-on-error: ${{ github.event_name == 'pull_request' }}
+      timeout-minutes: 10
+      run: make smoke || { sleep 30; make smoke; }
+
+    - name: Report failure on the pull request
+      if: steps.smoke.outcome == 'failure'
+      run: echo "::warning title=Smoke tests failed::Network/helm regression or external outage. See the Smoke tests step; main will be red if it persists."

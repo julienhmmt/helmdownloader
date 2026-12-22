@@ -67,7 +67,7 @@ GitHub Actions (`.github/workflows/go.yml`) skip docs-only pushes/PRs; otherwise
 
 - `go build -v ./...`
 - `go vet ./...`
-- `go test -race -count=1 ./...`
+- `go test -race -short -count=1 ./...`
 - `golangci-lint`
 - `govulncheck`
 
@@ -94,4 +94,6 @@ make build
 ./helmdownloader verify archives/<bundle>.tar.gz
 ```
 
-Network-dependent pipeline smoke tests skip under `-short`; CI runs full tests.
+Network-dependent pipeline smoke tests skip under `-short`. The
+`Smoke` workflow runs them on `main`, daily, and on PRs (warning only). It must be
+green on the commit to tag before a release.
