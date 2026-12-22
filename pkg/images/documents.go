@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // documentMarker matches a YAML document start marker: "---" at column 0
@@ -98,5 +100,5 @@ func describeSkipped(text string, number int, err error) string {
 	if match := sourceComment.FindStringSubmatch(text); match != nil {
 		name = match[1]
 	}
-	return name + ": " + strings.Join(strings.Fields(err.Error()), " ")
+	return sanitize.Line(name + ": " + strings.Join(strings.Fields(err.Error()), " "))
 }

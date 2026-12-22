@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/julienhmmt/helmdownloader/pkg/log"
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // Client invokes the helm executable.
@@ -250,7 +251,7 @@ func (c *Client) runEnv(ctx context.Context, extraEnv []string, args ...string) 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("helm %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("helm %s: %w: %s", strings.Join(args, " "), err, sanitize.Text(strings.TrimSpace(stderr.String())))
 	}
 	return stdout.String(), nil
 }
