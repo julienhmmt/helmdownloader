@@ -39,7 +39,7 @@ Integrity-hardened airgap bundles, safer resume, private-registry auth, offline 
 
 - `helmdownloader version` (release builds inject the tag)
 - Makefile targets: `build`, `build-release`, `test-race`, `coverage`, `security`
-- Annotated [`config.example.yaml`](./config.example.yaml)
+- Annotated [`config.example.yaml`](../../config.example.yaml)
 - Build toolchain pinned to **Go 1.26.5** (`toolchain` in `go.mod`) for stdlib fixes (GO-2026-5856, CVE-2026-39822)
 
 ## Upgrade notes
