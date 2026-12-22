@@ -15,6 +15,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: getplumber/plumber@346a5299d477dc0a0e360521df7818c212bbe578 # v0.4.0
+      - uses: getplumber/plumber@09facb2dc36d715eaa31dc0a4a97008cde99cf5e # v0.7.39
         with:
           score-push: true
