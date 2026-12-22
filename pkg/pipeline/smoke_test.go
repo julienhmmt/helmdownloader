@@ -58,7 +58,7 @@ func TestSmoke_HelmPullAndExtract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, manifests, "Deployment")
 
-	imgs := images.Extract(manifests)
+	imgs, _ := images.ExtractChart(manifests)
 	require.NotEmpty(t, imgs)
 	t.Logf("found %d images:", len(imgs))
 	for _, img := range imgs {
