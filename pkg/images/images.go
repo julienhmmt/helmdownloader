@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"gopkg.in/yaml.v3"
+
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // Image is a single container image reference discovered in a chart.
@@ -208,7 +210,7 @@ func scalarString(v any) string {
 // image references (empty strings, templated leftovers, plain words).
 func isImageRef(ref string) bool {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.ContainsAny(ref, " \t\n{}") {
+	if ref == "" || strings.ContainsAny(ref, " \t\n{}") || sanitize.HasControl(ref) {
 		return false
 	}
 	// A real reference carries a tag, a digest, or a registry path separator.

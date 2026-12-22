@@ -20,6 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/julienhmmt/helmdownloader/pkg/log"
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // BytesFunc reports cumulative bytes written for an image and the best-effort
@@ -149,7 +150,7 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 	// through the transport set in buildOpts.
 	img, err := crane.Pull(srcRef, opts...)
 	if err != nil {
-		return "", fmt.Errorf("pull %s: %w", srcRef, err)
+		return "", fmt.Errorf("pull %s: %w", srcRef, sanitize.Error(err))
 	}
 
 	tag, err := name.NewTag(destRef)
@@ -169,7 +170,7 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 	if err := tarball.Write(tag, img, cw); err != nil {
 		_ = file.Close()
 		_ = os.Remove(destPath)
-		return "", fmt.Errorf("save %s: %w", destRef, err)
+		return "", fmt.Errorf("save %s: %w", destRef, sanitize.Error(err))
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(destPath)
