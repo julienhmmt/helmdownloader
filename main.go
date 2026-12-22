@@ -61,7 +61,7 @@ func main() {
 	platform := flag.String("platform", "", "override the image platform (e.g. linux/amd64)")
 	resume := flag.Bool("resume", false, "reuse image tarballs already present in a persistent work dir")
 	registryAuth := flag.Bool("registry-auth", false, "enable authenticated pulls from private registries using the default Docker keychain ($DOCKER_CONFIG or ~/.docker/config.json)")
-	compression := flag.String("compression", "", "bundle compression: gzip (default) or zstd")
+	compression := flag.String("compression", "", "bundle compression: zstd (default) or gzip")
 	minFreeDiskMB := flag.Int("min-free-mb", -1, "minimum free disk space in MiB before download (0 disables)")
 	proxy := flag.String("proxy", "", "override proxy URL (e.g. http://proxy.domain.local:3128)")
 	verbose := flag.Bool("v", false, "enable verbose logging (shortcut for --log-level=debug)")

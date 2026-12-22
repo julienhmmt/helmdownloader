@@ -71,7 +71,7 @@ type Config struct {
 	// work directory instead of pulling them again. Only meaningful with a
 	// fixed work_dir; a temporary work dir is empty on each run.
 	Resume bool `yaml:"resume"`
-	// Compression selects the bundle archive codec: "gzip" (default) or "zstd"
+	// Compression selects the bundle archive codec: "zstd" (default) or "gzip"
 	// for a smaller archive.
 	Compression string `yaml:"compression"`
 	// MinFreeDiskMB is the minimum free space, in MiB, required on the work
@@ -105,7 +105,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		ArtifactHubURL: "https://artifacthub.io",
-		Compression:    "gzip",
+		Compression:    "zstd",
 		Concurrency:    4,
 		MinFreeDiskMB:  500,
 		HTTPSProxy:     "",
