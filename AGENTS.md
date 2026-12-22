@@ -46,7 +46,9 @@ Module: `github.com/julienhmmt/helmdownloader` · Go **1.27+** · License **AGPL
 
 Single package: `go test ./pkg/pipeline/ -run TestName -v`
 
-Smoke tests need network/helm; they skip under `-short`.
+Smoke tests need network/helm; they skip under `-short`. The `Smoke` workflow runs
+them on `main`, daily, and on PRs (warning only). Before pushing a `v*` tag, wait
+for `Smoke` to be green on the commit to tag.
 
 ## Hard rules
 
