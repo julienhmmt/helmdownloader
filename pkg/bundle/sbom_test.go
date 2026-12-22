@@ -23,7 +23,7 @@ func TestBuildSBOM_HasRequiredFields(t *testing.T) {
 			{SourceRef: "redis:7", DestRef: "rgy.local/redis:7"},
 		},
 	}
-	out, err := buildSBOM(spec, "argo-cd-1.0.0.tgz", fixedTime)
+	out, err := buildSBOM(spec, fixedTime)
 	require.NoError(t, err)
 	var doc spdxDocument
 	require.NoError(t, json.Unmarshal(out, &doc))
@@ -56,7 +56,7 @@ func TestBuildSBOM_ImageDigestAsChecksum(t *testing.T) {
 		ChartVersion: "1.0.0",
 		Images:       []ImageEntry{{SourceRef: "x:1", Digest: "sha256:abc"}},
 	}
-	out, err := buildSBOM(spec, "c-1.0.0.tgz", fixedTime)
+	out, err := buildSBOM(spec, fixedTime)
 	require.NoError(t, err)
 	var doc spdxDocument
 	require.NoError(t, json.Unmarshal(out, &doc))
@@ -74,7 +74,7 @@ func TestBuildSBOM_NoDigestOmitsChecksum(t *testing.T) {
 		ChartVersion: "1.0.0",
 		Images:       []ImageEntry{{SourceRef: "x:1", Digest: ""}},
 	}
-	out, err := buildSBOM(spec, "c-1.0.0.tgz", fixedTime)
+	out, err := buildSBOM(spec, fixedTime)
 	require.NoError(t, err)
 	var doc spdxDocument
 	require.NoError(t, json.Unmarshal(out, &doc))
@@ -88,7 +88,7 @@ func TestBuildSBOM_DigestDashSentinelOmitsChecksum(t *testing.T) {
 		ChartVersion: "1.0.0",
 		Images:       []ImageEntry{{SourceRef: "x:1", Digest: "-"}},
 	}
-	out, err := buildSBOM(spec, "c-1.0.0.tgz", fixedTime)
+	out, err := buildSBOM(spec, fixedTime)
 	require.NoError(t, err)
 	var doc spdxDocument
 	require.NoError(t, json.Unmarshal(out, &doc))
@@ -102,7 +102,7 @@ func TestBuildSBOM_ValidJSON(t *testing.T) {
 		ChartVersion: "1.0.0",
 		Images:       []ImageEntry{{SourceRef: "x:1", Digest: "sha256:abc"}},
 	}
-	out, err := buildSBOM(spec, "c-1.0.0.tgz", fixedTime)
+	out, err := buildSBOM(spec, fixedTime)
 	require.NoError(t, err)
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(out, &raw), "buildSBOM output must be valid JSON")

@@ -107,9 +107,9 @@ func (p *Puller) buildOpts(ctx context.Context) ([]crane.Option, error) {
 }
 
 // proxiedTransport returns the cached proxied http.Transport, building it on
-// first call. It clones the stdlib default transport so we keep its sane
-// timeouts, idle connection pool, and HTTP/2 support, overriding only the
-// proxy. The transport is shared across every Save call so the concurrent
+// first call. It clones go-containerregistry's default transport so a proxied
+// pull keeps the same timeouts, connection pool sizing, and HTTP/2 support as a
+// direct one, overriding only the proxy. The transport is shared across every Save call so the concurrent
 // batch reuses one warm TLS pool instead of handshaking per image.
 func (p *Puller) proxiedTransport() (*http.Transport, error) {
 	p.initOnce.Do(func() {
@@ -118,16 +118,12 @@ func (p *Puller) proxiedTransport() (*http.Transport, error) {
 			p.transportErr = fmt.Errorf("parse proxy URL %q: %w", p.proxy, err)
 			return
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport := remote.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(proxyURL)
 		p.transport = transport
 	})
 	return p.transport, p.transportErr
 }
-
-// transportForTest exposes the cached proxied transport for test assertions.
-// It is nil when no proxy is configured or before buildOpts has run.
-func (p *Puller) transportForTest() *http.Transport { return p.transport }
 
 // Save pulls srcRef for the configured platform and writes it to destPath as a
 // docker-style tarball, embedding destRef as the image's tag so a later

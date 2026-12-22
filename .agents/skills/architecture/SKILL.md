@@ -27,7 +27,7 @@ owns orchestration.
 | `pkg/config` | YAML + defaults | `Config`, `Default()`, `Load` |
 | `pkg/artifacthub` | REST search/versions | `Client.Search`, `Versions`; `Package.IsOCI()` |
 | `pkg/helm` | Shell `helm` only | `Pull`, `Template`, `ShowValues`, `SubchartValues`, `Check`; hermetic `HELM_REPOSITORY_CONFIG` + `HELM_REPOSITORY_CACHE` per work dir |
-| `pkg/images` | Discover + retag | `Extract`, `Image`, `Retag`, `PullRef` |
+| `pkg/images` | Discover + retag | `ExtractChart`, `Image`, `Retag`, `PullRef` |
 | `pkg/registry` | Daemonless pull | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)` |
 | `pkg/bundle` | Archive + verify | `Create(Spec)`, `Verify`, `Diff`; codecs in `compress.go` |
 | `pkg/pipeline` | Orchestration | `Prepare`, `Download`, `Bundle`; seams `imageSaver`, `helmClient` |

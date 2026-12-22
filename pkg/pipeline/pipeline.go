@@ -225,36 +225,7 @@ func (p *Pipeline) Download(ctx context.Context, prepared Prepared, refs []strin
 	group.SetLimit(limit)
 	for index, ref := range refs {
 		group.Go(func() error {
-			srcRef := images.PullRef(ref)
-			destRef := images.Retag(ref, p.cfg.RegistryPrefix)
-			tarPath := filepath.Join(imagesDir, tarballName(ref))
-
-			// Resume: reuse a tarball already on disk from a prior run instead of
-			// pulling it again. The digest sidecar restores the manifest digest so
-			// the bundle stays fully pinned.
-			if p.cfg.Resume {
-				if digest, ok := p.reusableTarball(tarPath); ok {
-					p.logger.Infof("reusing existing tarball for %s", ref)
-					mu.Lock()
-					completed++
-					done := completed
-					results[index] = result{entry: &bundle.ImageEntry{
-						TarPath: tarPath, SourceRef: ref, DestRef: destRef, Digest: digest,
-					}}
-					mu.Unlock()
-					if progress != nil {
-						progress(done, len(refs), ref, nil)
-					}
-					return nil
-				}
-			}
-
-			p.logger.Debugf("saving image %d/%d: %s -> %s", index+1, len(refs), srcRef, destRef)
-			var onBytes registry.BytesFunc
-			if byteProgress != nil {
-				onBytes = func(written, total int64) { byteProgress(ref, written, total) }
-			}
-			digest, err := p.saveWithRetry(groupCtx, srcRef, destRef, tarPath, onBytes)
+			entry, err := p.fetchImage(groupCtx, prepared, imagesDir, ref, byteProgress)
 
 			mu.Lock()
 			completed++
@@ -262,21 +233,9 @@ func (p *Pipeline) Download(ctx context.Context, prepared Prepared, refs []strin
 			if err != nil {
 				results[index] = result{fail: &ImageFailure{Ref: ref, Err: err}}
 			} else {
-				results[index] = result{entry: &bundle.ImageEntry{
-					TarPath:   tarPath,
-					SourceRef: ref,
-					DestRef:   destRef,
-					Digest:    digest,
-				}}
+				results[index] = result{entry: &entry}
 			}
 			mu.Unlock()
-			if err == nil {
-				// Record registry digest + content hash beside the tarball so a
-				// later --resume run can reuse it without re-pulling and still
-				// pin the bundle with verified file bytes. Written outside the
-				// lock: each ref writes only its own sidecar files.
-				writeResumeSidecars(tarPath, digest)
-			}
 
 			if err != nil {
 				p.logger.Errorf("failed to save %s: %v", ref, err)
@@ -302,6 +261,42 @@ func (p *Pipeline) Download(ctx context.Context, prepared Prepared, refs []strin
 		}
 	}
 	return entries, failures, nil
+}
+
+// fetchImage produces the bundle entry for ref: from a tarball left by a prior
+// run when resuming, by pulling it otherwise.
+func (p *Pipeline) fetchImage(ctx context.Context, prepared Prepared, imagesDir, ref string, byteProgress ByteProgressFunc) (bundle.ImageEntry, error) {
+	entry := bundle.ImageEntry{
+		TarPath:   filepath.Join(imagesDir, tarballName(ref)),
+		SourceRef: ref,
+		DestRef:   images.Retag(ref, p.cfg.RegistryPrefix),
+	}
+	// Resume: the digest sidecar restores the manifest digest so the bundle
+	// stays fully pinned.
+	if p.cfg.Resume {
+		if digest, ok := p.reusableTarball(entry.TarPath); ok {
+			p.logger.Infof("reusing existing tarball for %s", ref)
+			entry.Digest = digest
+			return entry, nil
+		}
+	}
+	srcRef := images.PullRef(ref)
+	p.logger.Debugf("saving image %s -> %s", srcRef, entry.DestRef)
+	var onBytes registry.BytesFunc
+	if byteProgress != nil {
+		onBytes = func(written, total int64) { byteProgress(ref, written, total) }
+	}
+	digest, err := p.saveWithRetry(ctx, srcRef, entry.DestRef, entry.TarPath, onBytes)
+	if err != nil {
+		return bundle.ImageEntry{}, err
+	}
+	entry.Digest = digest
+	// Sidecars let a later --resume run reuse the tarball. A temporary work dir
+	// does not outlive the run, so hashing the tarball there is wasted I/O.
+	if !prepared.TempWorkDir {
+		writeResumeSidecars(entry.TarPath, digest)
+	}
+	return entry, nil
 }
 
 // checkDiskSpace fails fast when the filesystem backing dir has less free space

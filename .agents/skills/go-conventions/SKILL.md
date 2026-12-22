@@ -71,7 +71,7 @@ stays in `pipeline.New`.
 - No blank lines mid-function when it hurts density; early returns over deep nesting.
 - No magic numbers — named constants (see `defaultRetryBaseDelay` in
   `pkg/pipeline`, `progressThreshold` in `pkg/registry`).
-- Prefer pure helpers (`images.Extract`, `safeBundleName`) over methods with hidden state.
+- Prefer pure helpers (`images.ExtractChart`, `safeBundleName`) over methods with hidden state.
 - Do not add comments that restate the code; only explain non-obvious *why*.
 
 ## Dependencies

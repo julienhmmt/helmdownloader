@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,3 +50,7 @@ func TestBuildOpts_ProxyTransportReusedAcrossCalls(t *testing.T) {
 	// not allocate a new one — the batch shares one warm TLS pool.
 	assert.Same(t, first, p.transportForTest())
 }
+
+// transportForTest exposes the cached proxied transport for test assertions.
+// It is nil when no proxy is configured or before buildOpts has run.
+func (p *Puller) transportForTest() *http.Transport { return p.transport }

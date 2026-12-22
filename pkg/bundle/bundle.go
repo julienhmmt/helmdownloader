@@ -187,7 +187,7 @@ func Create(spec Spec) (path string, err error) {
 		return "", err
 	}
 	checksums.add(sum, "manifest.json")
-	sbom, err := buildSBOM(spec, chartName, now)
+	sbom, err := buildSBOM(spec, now)
 	if err != nil {
 		return "", fmt.Errorf("build sbom: %w", err)
 	}
