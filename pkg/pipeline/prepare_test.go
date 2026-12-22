@@ -234,6 +234,7 @@ func TestPrepareAndBundle_UnreadableDocument(t *testing.T) {
 	cfg := config.Default()
 	cfg.WorkDir = t.TempDir()
 	cfg.OutputDir = t.TempDir()
+	cfg.Compression = "gzip"
 	cfg.MinFreeDiskMB = 0
 	pl := newForTest(cfg, log.Discard(), h, &fakeSaver{})
 

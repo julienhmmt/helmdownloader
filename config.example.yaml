@@ -95,12 +95,12 @@ concurrency: 4
 retries: 2
 
 # Bundle archive codec:
+#   zstd  → .tar.zst (faster, typically smaller; extraction needs zstd)
 #   gzip  → .tar.gz (widest compatibility)
-#   zstd  → .tar.zst (typically smaller)
 # Invalid values fail at startup (fail-fast validation).
 # CLI: -compression
-# Default: "gzip"
-compression: "gzip"
+# Default: "zstd"
+compression: "zstd"
 
 # Minimum free disk space (MiB) on the work directory's filesystem before
 # download starts. Set to 0 to disable the check.
@@ -245,7 +245,7 @@ log_file: ""
 # work_dir: "./workdir"
 # concurrency: 4
 # retries: 2
-# compression: "zstd"
+# compression: "gzip"
 # min_free_disk_mb: 1024
 # resume: true
 # https_proxy: "http://proxy.domain.local:3128"

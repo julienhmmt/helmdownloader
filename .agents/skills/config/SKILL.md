@@ -67,7 +67,7 @@ Used for `-values` and `-set`. Do not invent a second pattern.
 | Concurrency | `-concurrency` | `4` |
 | Retries | `-retries` | `2` |
 | HTTPSProxy | `-proxy` | env (`HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`) |
-| Compression | `-compression` | `gzip` (`zstd` ok) |
+| Compression | `-compression` | `zstd` (`gzip` ok) |
 | MinFreeDiskMB | `-min-free-mb` | `500` (`0` disables) |
 | Resume | `-resume` | false |
 | RegistryAuth | `-registry-auth` | false |

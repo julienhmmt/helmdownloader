@@ -10,10 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/julienhmmt/helmdownloader/pkg/sanitize"
 )
 
 // openBundleStream opens a bundle archive (.tar.gz or .tar.zst) and returns a
@@ -21,8 +25,8 @@ import (
 // the underlying file and decompressor. The codec is selected from the file
 // extension. Callers iterate the tar stream once; entries are not buffered, so
 // memory stays bounded regardless of bundle size.
-func openBundleStream(path string) (io.Reader, func(), error) {
-	f, err := os.Open(path)
+func openBundleStream(bundlePath string) (io.Reader, func(), error) {
+	f, err := os.Open(bundlePath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open bundle: %w", err)
 	}
@@ -33,7 +37,7 @@ func openBundleStream(path string) (io.Reader, func(), error) {
 		cln = func() { _ = f.Close() }
 	)
 	switch {
-	case strings.HasSuffix(path, ".gz") || strings.HasSuffix(path, ".tgz"):
+	case strings.HasSuffix(bundlePath, ".gz") || strings.HasSuffix(bundlePath, ".tgz"):
 		gz, err = gzip.NewReader(f)
 		if err != nil {
 			cln()
@@ -41,7 +45,7 @@ func openBundleStream(path string) (io.Reader, func(), error) {
 		}
 		stream = gz
 		cln = func() { _ = gz.Close(); _ = f.Close() }
-	case strings.HasSuffix(path, ".zst"):
+	case strings.HasSuffix(bundlePath, ".zst"):
 		zr, err = zstd.NewReader(f)
 		if err != nil {
 			cln()
@@ -51,7 +55,7 @@ func openBundleStream(path string) (io.Reader, func(), error) {
 		cln = func() { zr.Close(); _ = f.Close() }
 	default:
 		cln()
-		return nil, nil, fmt.Errorf("unknown bundle extension %q (want .tar.gz or .tar.zst)", path)
+		return nil, nil, fmt.Errorf("unknown bundle extension %q (want .tar.gz or .tar.zst)", bundlePath)
 	}
 	return stream, cln, nil
 }
@@ -112,6 +116,9 @@ func Verify(path string) error {
 		default:
 			return fmt.Errorf("unsupported archive entry %q (type %q)", hdr.Name, string(hdr.Typeflag))
 		}
+		if !safeEntryName(hdr.Name) {
+			return fmt.Errorf("unsafe archive entry path %q", hdr.Name)
+		}
 		if _, dup := digests[hdr.Name]; dup {
 			return fmt.Errorf("duplicate archive entry %q", hdr.Name)
 		}
@@ -152,11 +159,11 @@ func Verify(path string) error {
 		listed[name] = true
 		gotHex, ok := digests[name]
 		if !ok {
-			mismatched = append(mismatched, name+" (missing from archive)")
+			mismatched = append(mismatched, sanitize.Line(name)+" (missing from archive)")
 			continue
 		}
 		if gotHex != wantHex {
-			mismatched = append(mismatched, name+" (checksum mismatch)")
+			mismatched = append(mismatched, sanitize.Line(name)+" (checksum mismatch)")
 		}
 	}
 	mismatched = append(mismatched, unlistedEntries(digests, listed)...)
@@ -181,6 +188,13 @@ func Verify(path string) error {
 	return nil
 }
 
+// safeEntryName reports whether name is a clean relative path that stays inside
+// the extraction directory. Rejecting "./x" and "a/../x" too keeps two entries
+// from extracting over each other after only one of them was checked.
+func safeEntryName(name string) bool {
+	return path.Clean(name) == name && filepath.IsLocal(name)
+}
+
 // unlistedEntries returns, sorted, every archive entry other than
 // sha256sums.txt itself that sha256sums.txt does not cover. Such a file would
 // be bundled without integrity protection.
@@ -188,7 +202,7 @@ func unlistedEntries(digests map[string]string, listed map[string]bool) []string
 	var out []string
 	for name := range digests {
 		if name != "sha256sums.txt" && !listed[name] {
-			out = append(out, name+" (not listed in sha256sums.txt)")
+			out = append(out, sanitize.Line(name)+" (not listed in sha256sums.txt)")
 		}
 	}
 	sort.Strings(out)
@@ -285,7 +299,7 @@ func readManifestImages(path string) (map[string]string, error) {
 		}
 		m := make(map[string]string, len(p.Images))
 		for _, img := range p.Images {
-			m[img.Source] = img.Digest
+			m[sanitize.Line(img.Source)] = sanitize.Line(img.Digest)
 		}
 		return m, nil
 	}

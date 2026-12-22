@@ -40,6 +40,7 @@ func TestBundle_RecordsPartialHandoff(t *testing.T) {
 	var work = t.TempDir()
 	var cfg = config.Default()
 	cfg.OutputDir = t.TempDir()
+	cfg.Compression = "gzip"
 	cfg.Platform = "linux/arm64"
 	cfg.RegistryPrefix = "mirror.local/team"
 	var chart = filepath.Join(work, "app.tgz")

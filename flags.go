@@ -45,7 +45,7 @@ func addConfigFlags(fs *flag.FlagSet) *configFlags {
 	f.platform = fs.String("platform", "", "override the image platform (e.g. linux/amd64)")
 	f.resume = fs.Bool("resume", false, "reuse image tarballs already present in a persistent work dir")
 	f.registryAuth = fs.Bool("registry-auth", false, "enable authenticated pulls from private registries using the default Docker keychain ($DOCKER_CONFIG or ~/.docker/config.json)")
-	f.compression = fs.String("compression", "", "bundle compression: gzip (default) or zstd")
+	f.compression = fs.String("compression", "", "bundle compression: zstd (default) or gzip")
 	f.minFreeDiskMB = fs.Int("min-free-mb", -1, "minimum free disk space in MiB before download (0 disables)")
 	f.proxy = fs.String("proxy", "", "override proxy URL (e.g. http://proxy.domain.local:3128)")
 	f.verbose = fs.Bool("v", false, "enable verbose logging (shortcut for --log-level=debug)")
