@@ -297,7 +297,8 @@ func PullRef(ref string) string {
 // The destination is always a tag reference: a tarball cannot be tagged by
 // digest, so a digest-only ref derives its tag from the digest (sha256-<hex>),
 // which keeps distinct digests distinct. A ref with neither falls back to
-// "latest". A "repo:tag@digest" source mirrors to "prefix/repo:tag".
+// "latest". A "repo:tag@digest" source mirrors to "prefix/repo:tag", and a
+// source registry port "host:5000" mirrors to "prefix/host-5000".
 func Retag(ref, prefix string) string {
 	repo, tag, digest := splitRef(ref)
 	repo = normalizeName(repo)
@@ -313,5 +314,7 @@ func Retag(ref, prefix string) string {
 	if prefix == "" {
 		return dest
 	}
-	return prefix + "/" + dest
+	// A source registry port ("host:5000/...") becomes a path component under
+	// the prefix, where ":" is not allowed.
+	return prefix + "/" + strings.ReplaceAll(repo, ":", "-") + ":" + tag
 }
