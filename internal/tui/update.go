@@ -14,14 +14,25 @@ import (
 	"github.com/julienhmmt/helmdownloader/pkg/pipeline"
 )
 
-// Update is the Bubble Tea message dispatcher.
+// Update is the Bubble Tea message dispatcher. Layout is recomputed after each
+// message because the footer and status height depend on the screen.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.dispatch(msg)
+	updated, ok := next.(model)
+	if !ok {
+		return next, cmd
+	}
+	updated.sizeLists()
+	if updated.state == stateReview {
+		updated.ensureReviewCursorVisible()
+	}
+	return updated, cmd
+}
+
+func (m model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch typed := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = typed.Width, typed.Height
-		m.results.SetSize(typed.Width-2, typed.Height-6)
-		m.versions.SetSize(typed.Width-2, typed.Height-6)
-		m.progress.SetWidth(max(0, min(typed.Width-4, 60)))
 		return m, nil
 	case tea.BackgroundColorMsg:
 		// Always record host darkness; only auto applies it immediately.
@@ -46,9 +57,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.allPackages = typed.packages
 		m.filterField = filterNone
 		m.filterValue = ""
+		m.results.ResetFilter()
 		m.refreshResults()
+		m.results.Select(0)
 		if len(typed.packages) == 0 {
-			m.setWarning("No charts found. Try a different query.")
+			m.setWarning(fmt.Sprintf("No charts found for %q. Try a different query.", m.search.Value()))
 		} else {
 			m.clearStatus()
 		}
@@ -59,7 +72,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.state = stateVersions
 		m.errStep = ""
+		m.versions.ResetFilter()
 		m.versions.SetItems(versionsToItems(typed.versions))
+		m.versions.Select(0)
 		if len(typed.versions) == 0 {
 			m.setWarning("No versions returned for this chart.")
 		} else {
@@ -123,6 +138,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.entries = append(m.entries, typed.entries...)
 		m.failures = typed.failures
+		m.failureOffset = 0
 		m.errStep = ""
 		if m.cancelling {
 			// The cancelled context is dead; install a fresh one for a retry.
@@ -134,6 +150,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.state = stateDownloadReview
 			} else {
 				m.state = stateReview
+				m.setStatus("Download cancelled.")
 			}
 			return m, nil
 		}
@@ -306,9 +323,9 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancel()
 		m.ctx, m.cancel = context.WithCancel(context.Background())
 		m.reqSeq++
-		// Prefer results if packages are already loaded (versions fetch also uses
-		// stateSearching); otherwise return to the search prompt.
-		if len(m.allPackages) > 0 {
+		// The versions fetch also uses stateSearching: go back to the list it
+		// came from, otherwise to the search prompt.
+		if m.errStep == "versions" && len(m.allPackages) > 0 {
 			m.state = stateResults
 		} else {
 			m.state = stateSearch
@@ -378,6 +395,11 @@ func (m model) handleResultsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "esc":
+		m.clearStatus()
+		if m.results.FilterState() == list.FilterApplied {
+			m.results.ResetFilter()
+			return m, nil
+		}
 		m.state = stateSearch
 		return m, nil
 	case "enter":
@@ -387,7 +409,8 @@ func (m model) handleResultsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.selectedPkg = item.pkg
 		m.state = stateSearching
-		m.errStep = "search"
+		m.errStep = "versions"
+		m.clearStatus()
 		m.reqSeq++
 		return m, tea.Batch(m.spinner.Tick, versionsCmd(m.ctx, m.client, item.pkg, m.reqSeq))
 	case "s": // cycle sort field: stars → name → updated → stars
@@ -458,7 +481,6 @@ func (m *model) cycleFilterValue() {
 func (m *model) refreshResults() {
 	items := packagesToItems(m.visiblePackages(), m.styles.palette)
 	m.results.SetItems(items)
-	m.results.Title = fmt.Sprintf("Charts · %d", len(items))
 }
 
 // visiblePackages returns allPackages sorted and filtered by the current
@@ -481,6 +503,11 @@ func (m model) handleVersionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "esc":
+		m.clearStatus()
+		if m.versions.FilterState() == list.FilterApplied {
+			m.versions.ResetFilter()
+			return m, nil
+		}
 		m.state = stateResults
 		return m, nil
 	case "enter":
@@ -624,6 +651,7 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 	case "r":
 		refs := failureRefs(m.failures)
 		m.failures = nil
+		m.failureOffset = 0
 		m.cancelArmed = false
 		m.clearStatus()
 		m.imageProgress = map[string]imageProgress{}
@@ -639,7 +667,15 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		m.errStep = "bundle"
 		return m, tea.Batch(m.spinner.Tick,
 			bundleCmd(m.pipeline, m.prepared, m.selectedPkg, m.selectedVersion, m.entries))
-	case "q", "esc":
+	case "up", "k":
+		m.failureOffset = max(0, m.failureOffset-1)
+	case "down", "j":
+		m.failureOffset = min(max(0, len(m.failures)-1), m.failureOffset+1)
+	case "esc":
+		// Back to the checklist, where the failing images can be deselected.
+		m.clearStatus()
+		m.state = stateReview
+	case "q":
 		m.cancel()
 		return m, tea.Batch(cleanupCmd(m.prepared.WorkDir, m.prepared.TempWorkDir), tea.Quit)
 	}
@@ -782,9 +818,9 @@ func (m model) resetSession(keepSession bool) (model, tea.Cmd) {
 	// reuse a seq the fresh model will hand out.
 	fresh.reqSeq = m.reqSeq + 1
 	fresh.width, fresh.height = m.width, m.height
-	fresh.results.SetSize(m.width-2, m.height-6)
-	fresh.versions.SetSize(m.width-2, m.height-6)
-	fresh.progress.SetWidth(m.progress.Width())
+	// The terminal is not asked again for its background: keep what was detected.
+	fresh.detectedIsDark, fresh.bgKnown = m.detectedIsDark, m.bgKnown
+	fresh.applyTheme()
 	if keepSession {
 		fresh.sessionBundles = m.sessionBundles
 	}
@@ -799,6 +835,8 @@ func errorReturnState(errStep string, hasPkg bool) (state, bool) {
 	switch errStep {
 	case "search":
 		return stateSearch, true
+	case "versions":
+		return stateResults, true
 	case "prepare":
 		if hasPkg {
 			return stateVersions, true

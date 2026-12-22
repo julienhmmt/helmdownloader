@@ -20,7 +20,7 @@ func TestReviewViewport_ClampsVisible(t *testing.T) {
 	}
 	start, visible := m.reviewViewport()
 	assert.Equal(t, 0, start)
-	assert.Equal(t, 8, visible) // 20 - 12 chrome
+	assert.Equal(t, 11, visible) // compact layout: chrome, header, footer
 }
 
 func TestEnsureReviewCursorVisible_ScrollsDown(t *testing.T) {

@@ -81,15 +81,18 @@ func (d hoverDelegate) Render(w io.Writer, m list.Model, index int, item list.It
 		desc = s.DimmedDesc.Render(desc)
 	case isSelected && m.FilterState() != list.Filtering:
 		// Width pads the background to the full list row, not just the title text.
-		titleStyle := s.SelectedTitle.Width(m.Width())
-		descStyle := s.SelectedDesc.Width(m.Width())
+		titleStyle := s.SelectedTitle.Width(m.Width()).PaddingLeft(0)
+		descStyle := s.SelectedDesc.Width(m.Width()).PaddingLeft(0)
+		// Inner color resets would punch holes in the wash: draw plain text.
+		desc = ansi.Strip(desc)
 		if isFiltered {
-			unmatched := titleStyle.Inline(true)
+			// From the unsized style: a width here would pad every run.
+			unmatched := s.SelectedTitle.UnsetPadding().Inline(true)
 			matched := unmatched.Inherit(s.FilterMatch)
 			title = lipgloss.StyleRunes(title, matchedRunes, matched, unmatched)
 		}
-		title = titleStyle.Render(title)
-		desc = descStyle.Render(desc)
+		title = titleStyle.Render("▌" + title)
+		desc = descStyle.Render("▌" + desc)
 	default:
 		if isFiltered {
 			unmatched := s.NormalTitle.Inline(true)

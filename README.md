@@ -90,18 +90,21 @@ After you quit, a plain-text summary stays in the terminal scrollback for every 
 
 ### Screens
 
+A header shows where you are in the flow (Search › Chart › Version › Images › Download › Done). The layout adapts to the terminal size.
+
 | Screen | Keys | Description |
 | ------ | ---- | ------------ |
 | Search | `Enter` to search, `Ctrl+T` themes, `Esc` to quit | Type a chart name to search ArtifactHub |
-| Results | `Enter` select, `/` fuzzy, `s` sort field, `o` sort dir, `f` field, `F` value, `Tab` cycle values, `Ctrl+T` themes, `Esc` back | Browse matching charts; official/deprecated badges on title; meta line shows stars, repo, publisher, app, updated age |
+| Results | `Enter` select, `/` fuzzy, `s` sort field, `o` sort dir, `f` field, `F` value, `Tab` cycle values, `Ctrl+T` themes, `Esc` clear fuzzy filter / back | Browse matching charts; official/deprecated badges on title; meta line shows stars, repo, publisher, app, updated age |
 | Filter | `Enter` apply, `Tab` cycle values, `Ctrl+T` themes, `Esc` cancel | Type a substring to filter by author or company |
-| Versions | `Enter` to select, `/` to filter, `Ctrl+T` themes, `Esc` to back | Pick a chart version |
+| Versions | `Enter` to select, `/` to filter, `Ctrl+T` themes, `Esc` clear filter / back | Pick a chart version |
 | Review | `Space` toggle, `A` select all, `N` deselect all, `i` invert, `a` add, `d` delete, `e` save review, `j`/`k` move, `PgUp`/`PgDn` (or `Ctrl+u`/`Ctrl+d`) page, `g`/`G` jump, `Enter` download, `Ctrl+T` themes, `Esc` back | Review auto-discovered images; long lists are windowed; unpinned tags (`latest`/none) are flagged |
 | Add Image | `Enter` confirm, `Ctrl+T` themes, `Esc` cancel | Manually add an image reference |
 | Save Review | `Enter` save (again to confirm overwrite), `Ctrl+T` themes, `Esc` cancel | Choose a JSON path for the current reviewed image list |
-| Download | `Esc` twice to cancel (back to review or partial results), `Ctrl+T` themes, `Ctrl+C` quit | Pulls images; partial successes are kept |
+| Download | `Esc` twice to cancel (back to review or partial results), `Ctrl+C` quit | Pulls images; partial successes are kept |
+| Failed images | `r` retry, `c` continue, `j`/`k` scroll, `Esc` back to Review, `q` quit | Lists each failed image and why |
 | Done | `a` add another chart, `n` new session, `Ctrl+T` themes, `q` quit | Path, image counts, size, and next steps (`verify` / extract). `a` chains another chart into the same session; each chart still ships its own bundle and all session bundles are listed here |
-| Error | `Esc` back (search/prepare errors), `n` new session, `Ctrl+T` themes, `q` quit | Shows which step failed; recoverable steps return you there |
+| Error | `Esc` back (search/version/prepare errors), `n` new session, `Ctrl+T` themes, `q` quit | Shows which step failed; recoverable steps return you there |
 | Theme | `j`/`k` move, `1`–`6` jump, `Enter` apply, `Esc` cancel | Pick a palette with live preview (`Ctrl+T` from most screens) |
 
 ### Sorting and Filtering Results
