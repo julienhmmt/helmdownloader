@@ -1,5 +1,7 @@
 # HelmDownloader
 
+> **Project discontinued: use [Hauler](https://github.com/hauler-dev/hauler) instead.**
+
 A TUI (Terminal User Interface) application (**v0.7.0**) for downloading Helm charts and their container images, then bundling them into a single, integrity-checked archive for airgapped infrastructure.
 
 Run `helmdownloader version` to print the binary identity (release builds inject the tag; `make build` uses `git describe`).
